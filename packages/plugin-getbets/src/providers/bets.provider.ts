@@ -1,14 +1,18 @@
 import { Provider, IAgentRuntime, Memory, State } from "@elizaos/core";
-
+import pkg from "pg";
+const { Pool } = pkg;
 interface BetItem {
-    market: string;
-    probability: number;
-    odds: number;
-    expected_value: number;
-    timestamp: string;
+    condition_id: string;
+    outcome: string;
+    price: number;
+    amount: number;
+    date_created: Date;
 }
 
-const BETS_API_ENDPOINT = "https://polymarketplayground.onrender.com/get_bets";
+const pool = new Pool({
+    connectionString:
+        "postgresql://neondb_owner:JRPmb0YeDj1n@ep-soft-sun-a5c7o9gz-pooler.us-east-2.aws.neon.tech/neondb?sslmode=require",
+});
 
 export const betProvider: Provider = {
     get: async (
@@ -29,26 +33,26 @@ export const betProvider: Provider = {
                 return "";
             }
 
-            const response = await fetch(BETS_API_ENDPOINT, {
-                method: "POST",
-                headers: {
-                    "Content-Type": "application/json",
-                },
-                body: JSON.stringify({}),
-            });
+            const query = `
+                SELECT condition_id, outcome, price, amount, date_created
+                FROM dailybetdata
+                WHERE executed = false
+                AND date_created >= NOW() - INTERVAL '24 hours'
+                ORDER BY amount DESC
+                LIMIT 5
+            `;
 
-            const bets: BetItem[] = await response.json();
+            const result = await pool.query(query);
+            const bets: BetItem[] = result.rows;
 
             return bets
-                .sort((a, b) => b.expected_value - a.expected_value)
-                .slice(0, 5)
                 .map(
                     (bet) => `
-💰 ${bet.market}
-Probability: ${(bet.probability * 100).toFixed(2)}%
-Odds: ${bet.odds.toFixed(2)}
-EV: ${(bet.expected_value * 100).toFixed(2)}%
-`
+            💰 ${bet.outcome}
+            Price: ${(bet.price * 100).toFixed(2)}%
+            Amount: $${Number(bet.amount).toFixed(2)}
+            ID: ${bet.condition_id.slice(0, 8)}...
+            `
                 )
                 .join("\n\n");
         } catch (error) {

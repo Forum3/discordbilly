@@ -1,7 +1,7 @@
 import { Character, ModelProviderName, Clients } from "./types.ts";
 
 export const defaultCharacter: Character = {
-    clients: [Clients.TELEGRAM],
+    clients: [Clients.TELEGRAM, Clients.DIRECT],
     modelProvider: ModelProviderName.ANTHROPIC,
     name: "Billy",
     username: "BillyBets",

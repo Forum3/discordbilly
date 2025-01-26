@@ -6,19 +6,18 @@ import {
     Memory,
     State,
 } from "@elizaos/core";
-
+import pkg from "pg";
+const { Pool } = pkg;
 interface BetItem {
-    conditionId: string;
+    condition_id: string;
     outcome: string;
     price: number;
     amount: number;
 }
 
-const BETS_API_ENDPOINT = "https://polymarketplayground.onrender.com/get_bets";
-
 export const getBets: Action = {
     name: "SPORTS_BETS",
-    similes: ["BETS", "BETTING", "ODDS", "WAGERS", "PREDICTIONS"],
+    similes: ["BETS", "BETTING", "ODDS", "WAGERS", "PREDICTIONS", "LINES"],
     description: "Fetch the latest optimized sports betting opportunities",
     validate: async () => true,
     handler: async (
@@ -29,44 +28,45 @@ export const getBets: Action = {
         callback: HandlerCallback
     ) => {
         try {
-            const response = await fetch(BETS_API_ENDPOINT, {
-                method: "POST",
-                headers: {
-                    "Content-Type": "application/json",
-                },
-                body: JSON.stringify({}),
+            const pool = new Pool({
+                connectionString:
+                    "postgresql://neondb_owner:JRPmb0YeDj1n@ep-soft-sun-a5c7o9gz-pooler.us-east-2.aws.neon.tech/neondb?sslmode=require",
             });
 
-            const text = await response.text();
+            const query = `
+                SELECT condition_id, outcome, price, amount, date_created
+                FROM dailybetdata
+                WHERE executed = false
+                AND date_created >= NOW() - INTERVAL '24 hours'
+                ORDER BY amount DESC
+                LIMIT 5
+            `;
 
-            // Clean and parse the response
-            const jsonObjects: BetItem[] = text
-                .split("\n")
-                .filter((line) => line.trim().startsWith("{"))
-                .map((line) => {
-                    try {
-                        return JSON.parse(line);
-                    } catch (e) {
-                        elizaLogger.error("Failed to parse bet:", line);
-                        return null;
-                    }
-                })
-                .filter((bet) => bet !== null);
+            const result = await pool.query(query);
+            const bets: BetItem[] = result.rows;
 
-            const responseText = jsonObjects
+            if (bets.length === 0) {
+                callback({
+                    text: "No active betting opportunities found at the moment.",
+                    content: [],
+                });
+                return true;
+            }
+
+            const responseText = bets
                 .map(
                     (bet) => `
-        💰 ${bet.outcome}
-        Price: ${(bet.price * 100).toFixed(2)}%
-        Amount: $${bet.amount.toFixed(2)}
-        ID: ${bet.conditionId.slice(0, 8)}...
-                `
+                💰 ${bet.outcome}
+                Price: ${(bet.price * 100).toFixed(2)}%
+                Amount: $${Number(bet.amount).toFixed(2)}
+                ID: ${bet.condition_id.slice(0, 8)}...
+                        `
                 )
                 .join("\n\n");
 
             callback({
                 text: `Here are the latest betting opportunities:\n${responseText}`,
-                content: jsonObjects,
+                content: bets,
             });
 
             return true;
@@ -74,7 +74,7 @@ export const getBets: Action = {
             elizaLogger.error("Error details:", {
                 name: error.name,
                 message: error.message,
-                text: error.text,
+                stack: error.stack,
             });
 
             callback({
