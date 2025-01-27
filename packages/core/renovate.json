@@ -48,7 +48,7 @@
             "groupName": "Audio processing",
             "matchPackageNames": [
                 "/^wav/",
-                "/^@discordjs/opus/",
+                //"/^@discordjs/opus/",
                 "/^fluent-ffmpeg/",
                 "/^ffmpeg/",
                 "/^@types/wav/"

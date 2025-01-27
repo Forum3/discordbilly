@@ -85,6 +85,7 @@ import { thirdwebPlugin } from "@elizaos/plugin-thirdweb";
 import { tonPlugin } from "@elizaos/plugin-ton";
 import { squidRouterPlugin } from "@elizaos/plugin-squid-router";
 import { webSearchPlugin } from "@elizaos/plugin-web-search";
+//import { perplexityPlugin } from "@elizaos/plugin-perplexity";
 
 import Database from "better-sqlite3";
 import fs from "fs";
@@ -95,6 +96,7 @@ import yargs from "yargs";
 
 //import sportsNewsPlugin from "@elizaos/plugin-sportsnews";
 import getBetsPlugin from "@elizaos/plugin-getbets";
+import getGamesPlugin from "@elizaos/plugin-get-games";
 
 const __filename = fileURLToPath(import.meta.url); // get the resolved path to the file
 const __dirname = path.dirname(__filename); // get the name of the directory
@@ -711,6 +713,7 @@ export async function createAgent(
         plugins: [
             bootstrapPlugin,
             //sportsNewsPlugin,
+            getGamesPlugin,
             getBetsPlugin,
             getSecret(character, "CONFLUX_CORE_PRIVATE_KEY")
                 ? confluxPlugin

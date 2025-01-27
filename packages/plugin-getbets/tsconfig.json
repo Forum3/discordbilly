@@ -2,7 +2,7 @@
     "extends": "../core/tsconfig.json",
     "compilerOptions": {
         "outDir": "dist",
-        "rootDir": "src" // removed trailing comma
+        "rootDir": "."
     },
     "include": [
         "src/**/*.ts",
