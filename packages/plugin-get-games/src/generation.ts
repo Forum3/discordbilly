@@ -13,13 +13,13 @@ export const generatePerplexitySearch = async (
 
     const openai = new OpenAI({
         apiKey: apiKey,
-        baseURL: "https://api.perplexity.ai",
+        baseURL: "https://api.perplexity.ai/",
     });
 
     try {
         const completion = (await openai.chat.completions.create({
             messages: [{ role: "user", content: query }],
-            model: "llama-3.1-sonar-huge-128k-online",
+            model: "sonar",
             temperature: 0.7,
         })) as unknown as PerplexityCompletion;
 

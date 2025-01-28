@@ -126,7 +126,7 @@ ${cleanTextWithCitations(result.text)}`
                 },
             },
             {
-                user: "{{qBot}}",
+                user: "{{Billy}}",
                 content: {
                     text: "Here are today's scheduled games across major sports leagues:\n🏀 NBA Games\n🏒 NHL Games\n⚾ MLB Games",
                     action: "SPORTS_GAMES",
@@ -141,7 +141,7 @@ ${cleanTextWithCitations(result.text)}`
                 },
             },
             {
-                user: "{{qBot}}",
+                user: "{{Billy}}",
                 content: {
                     text: "Let me check tonight's schedule for you! Here are all the games happening today.",
                     action: "SPORTS_GAMES",
