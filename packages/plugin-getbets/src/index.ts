@@ -1,6 +1,6 @@
 import { Plugin } from "@elizaos/core";
-import { getBets } from "./actions/index.ts";
-//import { betProvider } from "./providers/bets.provider";
+import { getBets } from "./actions/getBets";
+import { betProvider } from "./providers/bets.provider";
 export * as actions from "./actions";
 
 export const getBetsPlugin: Plugin = {
@@ -8,7 +8,7 @@ export const getBetsPlugin: Plugin = {
     description: "plugin for fetching betting opportunities",
     actions: [getBets],
     evaluators: [],
-    providers: [],
+    providers: [betProvider],
 };
 
 export default getBetsPlugin;

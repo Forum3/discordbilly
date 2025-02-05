@@ -15,11 +15,20 @@ interface BetItem {
     price: number;
     amount: number;
     executed: boolean;
+    date_created: Date;
 }
 
 export const getBets: Action = {
     name: "SPORTS_BETS",
-    similes: ["BETS", "BETTING", "ODDS", "WAGERS", "PREDICTIONS", "LINES"],
+    similes: [
+        "BETS",
+        "BETTING",
+        "ODDS",
+        "WAGERS",
+        "PREDICTIONS",
+        "LINES",
+        "PLACED",
+    ],
     description: "Fetch today's placed sports betting activity",
     validate: async () => true,
     handler: async (
@@ -29,18 +38,24 @@ export const getBets: Action = {
         _options: { [key: string]: unknown },
         callback: HandlerCallback
     ) => {
+        elizaLogger.log(
+            "getBets handler triggered with message:",
+            message.content.text
+        );
         try {
             const query = `
-                SELECT condition_id, outcome, price, amount, date_created, executed
+                SELECT condition_id, outcome, price, amount, date_created
                 FROM dailybetdata
                 WHERE executed = true
-                AND date_created::date = CURRENT_DATE
-                ORDER BY amount DESC
+                AND date_created::date >= CURRENT_DATE - INTERVAL '1 day'
+                ORDER BY date_created DESC
                 LIMIT 10
             `;
 
+            elizaLogger.debug("Executing query:", query);
             const result = await pool.query(query);
             const bets: BetItem[] = result.rows;
+            elizaLogger.debug("Query results:", bets);
 
             if (bets.length === 0) {
                 const now = new Date();
@@ -64,17 +79,24 @@ export const getBets: Action = {
             const responseText = bets
                 .map(
                     (bet) =>
-                        `🎯 I placed $${Number(bet.amount).toFixed(2)} on ${bet.outcome}`
+                        `🎯 ${bet.outcome}
+                            Amount: $${Number(bet.amount).toFixed(2)}
+
+                            Time: ${new Date(
+                                bet.date_created
+                            ).toLocaleTimeString("en-US", {
+                                timeZone: "America/New_York",
+                            })} EST`
                 )
-                .join("\n");
+                .join("\n\n");
 
             callback({
-                text: `Here are my bets for today:\n\n${responseText}`,
+                text: `Here are my recent bets:\n\n${responseText}`,
                 content: bets,
             });
 
             return true;
-        } catch (error: unknown) {
+        } catch (error) {
             const err = error as Error;
             elizaLogger.error("Error fetching bets:", {
                 name: err.name,
@@ -83,82 +105,11 @@ export const getBets: Action = {
             });
 
             callback({
-                text: "Error retrieving today's bets. Please try again later.",
+                text: "Error retrieving bets. Please try again later.",
                 content: { error: err.message },
             });
             return false;
         }
     },
-    examples: [
-        [
-            {
-                user: "{{user1}}",
-                content: {
-                    text: "Show me your bets",
-                },
-            },
-            {
-                user: "{{Billy}}",
-                content: {
-                    text: "🔥 These picks are looking solid:\n✅ Team A ML\n✅ Player B Over 25.5 pts\n✅ Game C Over 215.5\nCheck the latest odds here!",
-                },
-            },
-        ],
-        [
-            {
-                user: "{{user1}}",
-                content: {
-                    text: "Any underdog picks that could cash big tonight?",
-                },
-            },
-            {
-                user: "{{Billy}}",
-                content: {
-                    text: "👀 Keep an eye on these sleepers:\n🐶 Team X (+220)\n🐶 Player Y to hit 2+ threes (+180)\nMight be worth a sprinkle! 🍀",
-                },
-            },
-        ],
-        [
-            {
-                user: "{{user1}}",
-                content: {
-                    text: "What's the best bet for the late-night game?",
-                },
-            },
-            {
-                user: "{{Billy}}",
-                content: {
-                    text: "🌙 Late-night lock? Team Z -3.5 looks juicy, and Player W over 8.5 rebounds is getting a lot of love. Thoughts?",
-                },
-            },
-        ],
-        [
-            {
-                user: "{{user1}}",
-                content: {
-                    text: "Who's the public hammering tonight?",
-                },
-            },
-            {
-                user: "{{Billy}}",
-                content: {
-                    text: "📊 Heavy public money is coming in on Team A (-6.5) and Player B Over 27.5 points. Might be worth a fade? 🤔",
-                },
-            },
-        ],
-        [
-            {
-                user: "{{user1}}",
-                content: {
-                    text: "Thinking of a same-game parlay. Any good combos?",
-                },
-            },
-            {
-                user: "{{Billy}}",
-                content: {
-                    text: "🎯 Try this SGP:\n✅ Team C ML\n✅ Player X Over 22.5 pts\n✅ Over 210.5 total points\n+550 odds! Worth a shot? 👀",
-                },
-            },
-        ],
-    ],
+    examples: [],
 } as Action;

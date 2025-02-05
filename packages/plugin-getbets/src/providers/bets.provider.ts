@@ -1,4 +1,10 @@
-import { Provider, IAgentRuntime, Memory, State } from "@elizaos/core";
+import {
+    Provider,
+    IAgentRuntime,
+    Memory,
+    State,
+    elizaLogger,
+} from "@elizaos/core";
 import { pool } from "../db";
 
 interface BetItem {
@@ -22,6 +28,8 @@ export const betProvider: Provider = {
                 "odds",
                 "wager",
                 "prediction",
+                "placed",
+                "today",
             ].some((word) => text.includes(word));
 
             if (!hasBettingIntent) {
@@ -32,30 +40,43 @@ export const betProvider: Provider = {
                 SELECT condition_id, outcome, price, amount, date_created
                 FROM dailybetdata
                 WHERE executed = true
-                AND date_created::date = CURRENT_DATE
-                ORDER BY amount DESC
+                AND date_created::date >= CURRENT_DATE - INTERVAL '1 day'
+                ORDER BY date_created DESC
                 LIMIT 10
             `;
 
-            const result = await pool.query(query, [runtime.agentId]);
+            elizaLogger.debug("Executing query:", query);
+            const result = await pool.query(query);
             const bets: BetItem[] = result.rows;
+            elizaLogger.debug("Query results:", bets);
 
             if (bets.length === 0) {
-                return "No bets placed in the last 24 hours.";
+                const now = new Date();
+                const estTime = new Date(
+                    now.toLocaleString("en-US", {
+                        timeZone: "America/New_York",
+                    })
+                );
+                const isPastBettingTime =
+                    estTime.getHours() >= 17 && estTime.getMinutes() >= 15;
+
+                return isPastBettingTime
+                    ? "I haven't placed any bets today. Please check back tomorrow!"
+                    : "I haven't placed any bets yet today. I usually place my bets around 5:15pm EST.";
             }
 
-            return bets
+            const responseText = bets
                 .map(
-                    (bet) => `
-            💰 ${bet.outcome}
-            Price: ${(bet.price * 100).toFixed(2)}%
-            Amount: $${Number(bet.amount).toFixed(2)}
-            ID: ${bet.condition_id.slice(0, 8)}...
-            `
+                    (bet) => `🎯 ${bet.outcome}
+Amount: $${Number(bet.amount).toFixed(2)}
+Odds: ${bet.price > 0 ? "+" : ""}${bet.price}
+Time: ${new Date(bet.date_created).toLocaleTimeString("en-US", { timeZone: "America/New_York" })} EST`
                 )
                 .join("\n\n");
+
+            return `Here are my recent bets:\n\n${responseText}`;
         } catch (error) {
-            console.error("Error in bets provider:", error);
+            elizaLogger.error("Error in bets provider:", error);
             return "Unable to fetch betting history right now.";
         }
     },
