@@ -6,19 +6,21 @@ import {
     Memory,
     State,
 } from "@elizaos/core";
-import pkg from "pg";
-const { Pool } = pkg;
+import { pool } from "../db";
+//import { getBetsTemplate } from "../getBetsTemplate";
+
 interface BetItem {
     condition_id: string;
     outcome: string;
     price: number;
     amount: number;
+    executed: boolean;
 }
 
 export const getBets: Action = {
     name: "SPORTS_BETS",
     similes: ["BETS", "BETTING", "ODDS", "WAGERS", "PREDICTIONS", "LINES"],
-    description: "Fetch the latest optimized sports betting opportunities",
+    description: "Fetch today's placed sports betting activity",
     validate: async () => true,
     handler: async (
         runtime: IAgentRuntime,
@@ -28,26 +30,32 @@ export const getBets: Action = {
         callback: HandlerCallback
     ) => {
         try {
-            const pool = new Pool({
-                connectionString:
-                    "postgresql://neondb_owner:JRPmb0YeDj1n@ep-soft-sun-a5c7o9gz-pooler.us-east-2.aws.neon.tech/neondb?sslmode=require",
-            });
-
             const query = `
-                SELECT condition_id, outcome, price, amount, date_created
+                SELECT condition_id, outcome, price, amount, date_created, executed
                 FROM dailybetdata
-                WHERE executed = false
-                AND date_created >= NOW() - INTERVAL '24 hours'
+                WHERE executed = true
+                AND date_created::date = CURRENT_DATE
                 ORDER BY amount DESC
-                LIMIT 5
+                LIMIT 10
             `;
 
             const result = await pool.query(query);
             const bets: BetItem[] = result.rows;
 
             if (bets.length === 0) {
+                const now = new Date();
+                const estTime = new Date(
+                    now.toLocaleString("en-US", {
+                        timeZone: "America/New_York",
+                    })
+                );
+                const isPastBettingTime =
+                    estTime.getHours() >= 17 && estTime.getMinutes() >= 15;
+
                 callback({
-                    text: "No active betting opportunities found at the moment.",
+                    text: isPastBettingTime
+                        ? "I haven't placed any bets today. Please check back tomorrow!"
+                        : "I haven't placed any bets yet today. I usually place my bets around 5:15pm EST.",
                     content: [],
                 });
                 return true;
@@ -55,31 +63,28 @@ export const getBets: Action = {
 
             const responseText = bets
                 .map(
-                    (bet) => `
-                💰 ${bet.outcome}
-                Price: ${(bet.price * 100).toFixed(2)}%
-                Amount: $${Number(bet.amount).toFixed(2)}
-                ID: ${bet.condition_id.slice(0, 8)}...
-                        `
+                    (bet) =>
+                        `🎯 I placed $${Number(bet.amount).toFixed(2)} on ${bet.outcome}`
                 )
-                .join("\n\n");
+                .join("\n");
 
             callback({
-                text: `Here are the latest betting opportunities:\n${responseText}`,
+                text: `Here are my bets for today:\n\n${responseText}`,
                 content: bets,
             });
 
             return true;
-        } catch (error) {
-            elizaLogger.error("Error details:", {
-                name: error.name,
-                message: error.message,
-                stack: error.stack,
+        } catch (error: unknown) {
+            const err = error as Error;
+            elizaLogger.error("Error fetching bets:", {
+                name: err.name,
+                message: err.message,
+                stack: err.stack,
             });
 
             callback({
-                text: "Error fetching betting data. Please try again later.",
-                content: { error: error.message },
+                text: "Error retrieving today's bets. Please try again later.",
+                content: { error: err.message },
             });
             return false;
         }
@@ -89,14 +94,13 @@ export const getBets: Action = {
             {
                 user: "{{user1}}",
                 content: {
-                    text: "Yo, who's the best pick for my parlay tonight?",
+                    text: "Show me your bets",
                 },
             },
             {
-                user: "{{qBot}}",
+                user: "{{Billy}}",
                 content: {
                     text: "🔥 These picks are looking solid:\n✅ Team A ML\n✅ Player B Over 25.5 pts\n✅ Game C Over 215.5\nCheck the latest odds here!",
-                    action: "SPORTS_BETS",
                 },
             },
         ],
@@ -108,10 +112,9 @@ export const getBets: Action = {
                 },
             },
             {
-                user: "{{qBot}}",
+                user: "{{Billy}}",
                 content: {
                     text: "👀 Keep an eye on these sleepers:\n🐶 Team X (+220)\n🐶 Player Y to hit 2+ threes (+180)\nMight be worth a sprinkle! 🍀",
-                    action: "SPORTS_BETS",
                 },
             },
         ],
@@ -123,10 +126,9 @@ export const getBets: Action = {
                 },
             },
             {
-                user: "{{qBot}}",
+                user: "{{Billy}}",
                 content: {
                     text: "🌙 Late-night lock? Team Z -3.5 looks juicy, and Player W over 8.5 rebounds is getting a lot of love. Thoughts?",
-                    action: "SPORTS_BETS",
                 },
             },
         ],
@@ -138,10 +140,9 @@ export const getBets: Action = {
                 },
             },
             {
-                user: "{{qBot}}",
+                user: "{{Billy}}",
                 content: {
                     text: "📊 Heavy public money is coming in on Team A (-6.5) and Player B Over 27.5 points. Might be worth a fade? 🤔",
-                    action: "SPORTS_BETS",
                 },
             },
         ],
@@ -153,10 +154,9 @@ export const getBets: Action = {
                 },
             },
             {
-                user: "{{qBot}}",
+                user: "{{Billy}}",
                 content: {
                     text: "🎯 Try this SGP:\n✅ Team C ML\n✅ Player X Over 22.5 pts\n✅ Over 210.5 total points\n+550 odds! Worth a shot? 👀",
-                    action: "SPORTS_BETS",
                 },
             },
         ],

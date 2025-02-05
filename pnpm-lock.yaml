@@ -21,6 +21,9 @@ importers:
       '@deepgram/sdk':
         specifier: ^3.9.0
         version: 3.9.0(bufferutil@4.0.9)(encoding@0.1.13)(utf-8-validate@6.0.5)
+      '@types/pg':
+        specifier: 8.11.10
+        version: 8.11.10
       '@vitest/eslint-plugin':
         specifier: 1.0.1
         version: 1.0.1(@typescript-eslint/utils@8.20.0(eslint@9.16.0(jiti@2.4.2))(typescript@5.6.3))(eslint@9.16.0(jiti@2.4.2))(typescript@5.6.3)(vitest@2.1.5(@types/node@22.10.6)(jsdom@25.0.1(bufferutil@4.0.9)(canvas@2.11.2(encoding@0.1.13))(utf-8-validate@6.0.5))(terser@5.37.0))
@@ -39,6 +42,9 @@ importers:
       optional:
         specifier: 0.1.4
         version: 0.1.4
+      pg:
+        specifier: ^8.13.1
+        version: 8.13.1
       pnpm:
         specifier: 9.14.4
         version: 9.14.4
@@ -1036,9 +1042,6 @@ importers:
       '@anthropic-ai/sdk':
         specifier: 0.30.1
         version: 0.30.1(encoding@0.1.13)
-      '@elizaos/plugin-get-games':
-        specifier: workspace:*
-        version: link:../plugin-get-games
       '@fal-ai/client':
         specifier: 1.2.0
         version: 1.2.0
@@ -1874,12 +1877,37 @@ importers:
       openai:
         specifier: ^4.28.0
         version: 4.73.0(encoding@0.1.13)(zod@3.24.1)
-      rss-parser:
-        specifier: ^3.13.0
-        version: 3.13.0
+      punycode:
+        specifier: ^2.3.1
+        version: 2.3.1
+    devDependencies:
+      '@types/node':
+        specifier: ^20.0.0
+        version: 20.17.9
       tsup:
         specifier: 8.3.5
         version: 8.3.5(@swc/core@1.10.7(@swc/helpers@0.5.15))(jiti@2.4.2)(postcss@8.5.0)(tsx@4.19.2)(typescript@5.7.3)(yaml@2.7.0)
+      whatwg-url:
+        specifier: 7.1.0
+        version: 7.1.0
+
+  packages/plugin-get-sports:
+    dependencies:
+      '@elizaos/core':
+        specifier: workspace:*
+        version: link:../core
+      axios:
+        specifier: ^1.6.7
+        version: 1.7.9(debug@4.4.0)
+      tsup:
+        specifier: 8.3.5
+        version: 8.3.5(@swc/core@1.10.7(@swc/helpers@0.5.15))(jiti@2.4.2)(postcss@8.5.0)(tsx@4.19.2)(typescript@5.7.3)(yaml@2.7.0)
+      whatwg-url:
+        specifier: 7.1.0
+        version: 7.1.0
+      zod:
+        specifier: ^3.22.4
+        version: 3.23.8
 
   packages/plugin-getbets:
     dependencies:
@@ -2530,6 +2558,34 @@ importers:
       zod:
         specifier: ^3.22.4
         version: 3.23.8
+
+  packages/plugin-perplexity-search:
+    dependencies:
+      '@elizaos/core':
+        specifier: workspace:*
+        version: link:../core
+      openai:
+        specifier: ^4.28.0
+        version: 4.73.0(encoding@0.1.13)(zod@3.24.1)
+      punycode:
+        specifier: ^2.3.1
+        version: 2.3.1
+      rss-parser:
+        specifier: ^3.13.0
+        version: 3.13.0
+      serpapi:
+        specifier: ^2.0.0
+        version: 2.1.0
+    devDependencies:
+      '@types/node':
+        specifier: ^20.0.0
+        version: 20.17.9
+      tsup:
+        specifier: 8.3.5
+        version: 8.3.5(@swc/core@1.10.7(@swc/helpers@0.5.15))(jiti@2.4.2)(postcss@8.5.0)(tsx@4.19.2)(typescript@5.7.3)(yaml@2.7.0)
+      whatwg-url:
+        specifier: 7.1.0
+        version: 7.1.0
 
   packages/plugin-primus:
     dependencies:
@@ -20070,6 +20126,9 @@ packages:
 
   serialize-javascript@6.0.2:
     resolution: {integrity: sha512-Saa1xPByTTq2gdeFZYLLo+RFE35NHZkAbqZeWNd3BpzppeVisAqpDjcp8dyf6uIvEqJRd46jemmyA4iFIeVk8g==}
+
+  serpapi@2.1.0:
+    resolution: {integrity: sha512-iXydBe7yLEwSYlHUNG9QRlZfFxtbxpQ0kZf7HDmRC4vbzhUzBW9rU+zOw2K6bcA2D6/qTCXivtCB/hnZJFZNTQ==}
 
   serve-handler@6.1.6:
     resolution: {integrity: sha512-x5RL9Y2p5+Sh3D38Fh9i/iQ5ZK+e4xuXRd/pGbM4D13tgo/MGwbttUk8emytcr1YYzBYs+apnUngBDFYfpjPuQ==}
@@ -48081,6 +48140,8 @@ snapshots:
   serialize-javascript@6.0.2:
     dependencies:
       randombytes: 2.1.0
+
+  serpapi@2.1.0: {}
 
   serve-handler@6.1.6:
     dependencies:

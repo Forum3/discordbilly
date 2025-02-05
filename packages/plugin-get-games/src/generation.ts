@@ -13,7 +13,7 @@ export const generatePerplexitySearch = async (
 
     const openai = new OpenAI({
         apiKey: apiKey,
-        baseURL: "https://api.perplexity.ai/",
+        baseURL: "https://api.perplexity.ai",
     });
 
     try {

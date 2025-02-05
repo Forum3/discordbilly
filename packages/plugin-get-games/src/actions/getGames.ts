@@ -5,60 +5,58 @@ import {
     IAgentRuntime,
     Memory,
     State,
+    CacheOptions,
 } from "@elizaos/core";
 import { generatePerplexitySearch } from "../generation";
 
-const cleanTextWithCitations = (text: string): string => {
-    // Split the text into lines to preserve formatting
-    const lines = text.split("\n");
+// Helper function to format individual sport games in a casual style
+function formatSportGames(gamesText: string): string {
+    console.log("Raw gamesText:", gamesText); // Add a log to check the data format
+    // Check if there's actual game data
+    if (gamesText.includes("No games found") || !gamesText.includes("|")) {
+        return "No games scheduled for today.";
+    }
 
-    // Process each line individually
-    const cleanedLines = lines.map((line) => {
-        // Only process lines that actually contain citations
-        if (line.includes("[")) {
-            // Remove citations while preserving surrounding context
-            let cleaned = line.replace(/\[\d+\](?:\s*,\s*\[\d+\])*/g, "");
+    // Split the text into lines and find the table rows
+    const lines = gamesText.split("\n");
+    const gameLines = lines.filter(
+        (line) => line.includes("|") && !line.includes("Away Team")
+    );
 
-            // Fix any double spaces created by citation removal
-            cleaned = cleaned.replace(/\s{2,}/g, " ");
+    if (!gameLines.length) {
+        return "No games found.";
+    }
 
-            // Fix spacing around punctuation
-            cleaned = cleaned.replace(/\s+([.,!?:])/g, "$1");
+    const formattedGames = gameLines
+        .map((line) => {
+            const [away, home, time] = line
+                .split("|")
+                .map((cell) => cell.trim());
+            if (!away || !home || !time) return null;
+            return `- ${away} vs ${home} at ${time}`;
+        })
+        .filter((game) => game !== null)
+        .join("\n");
 
-            return cleaned;
-        }
-
-        // Return unchanged lines that don't have citations
-        return line;
-    });
-
-    // Rejoin the lines with original line breaks
-    return cleanedLines.join("\n");
-};
-
-const SPORTS_QUERIES = [
-    {
-        sport: "NBA",
-        query: (date: string) =>
-            `What NBA games are scheduled for ${date}? Include start times and betting lines if available.`,
-    },
-    {
-        sport: "NHL",
-        query: (date: string) =>
-            `What NHL games are scheduled for ${date}? Include start times and betting lines if available.`,
-    },
-    {
-        sport: "MLB",
-        query: (date: string) =>
-            `What MLB games are scheduled for ${date}? Include start times and betting lines if available.`,
-    },
-];
+    return "🏀 NBA Games Today:\n" + formattedGames;
+}
 
 export const getGames: Action = {
-    name: "SPORTS_GAMES",
-    similes: ["GAMES", "SCHEDULE", "MATCHES", "PLAYING", "TODAY"],
-    description: "Get today's sports games schedule and odds",
-    validate: async () => true,
+    name: "GET_GAMES",
+    similes: [
+        "GET_GAMES",
+        "GAMES",
+        "SCHEDULE",
+        "MATCHES",
+        "SPORTS",
+        "TODAY",
+        "SPORTS_SCHEDULE",
+    ],
+    description:
+        "Get today's sports games schedule and reformat the response to be easy to read.",
+    validate: async (runtime: IAgentRuntime) => {
+        return !!runtime.getSetting("PERPLEXITY_API_KEY");
+    },
     handler: async (
         runtime: IAgentRuntime,
         message: Memory,
@@ -77,46 +75,53 @@ export const getGames: Action = {
             });
             const fullDate = formatter.format(now);
 
+            // Create cache key based on the date
+            const cacheKey = `games_${now.toISOString().split("T")[0]}`;
+
+            // Try to get from cache first
+            // const cachedGames = await runtime.cacheManager.get(cacheKey);
+            // if (cachedGames) {
+            //     elizaLogger.log("Retrieved games from cache");
+            //     await callback({
+            //         text: formatSportGames(cachedGames),
+            //     });
+            //     return true;
+            // }
+
             elizaLogger.log(`Fetching games schedule for ${fullDate}`);
 
-            const searches = SPORTS_QUERIES.map(({ sport, query }) =>
-                generatePerplexitySearch(query(fullDate), runtime).then(
-                    (result) => ({ sport, result })
-                )
-            );
+            const sports = ["NBA"];
+            let allGames = "";
 
-            const results = await Promise.all(searches);
-            const scheduleText = results
-                .map(
-                    ({ sport, result }) => `
-🏆 ${sport} Games:
-${cleanTextWithCitations(result.text)}`
-                )
-                .join("\n\n");
-
-            if (!scheduleText.trim()) {
-                callback({
-                    text: "No games scheduled for today.",
-                    content: [],
-                });
-                return true;
+            for (const sport of sports) {
+                const query = `What ${sport} games are scheduled for today (${fullDate})? Include start times and betting lines if available. Format the response clearly and concisely so it is easy to read.`;
+                const { text } = await generatePerplexitySearch(query, runtime);
+                allGames += `${sport} Games:\n${formatSportGames(text)}\n\n`;
             }
 
-            callback({
-                text: `Today's Games Schedule (${fullDate}):\n${scheduleText}`,
-                content: results,
-            });
+            if (allGames) {
+                // Store in cache for 30 minutes (1800 seconds)
+                await runtime.cacheManager.set(cacheKey, allGames, {
+                    ttl: 86400,
+                } as CacheOptions);
 
-            return true;
+                await callback({
+                    text: formatSportGames(allGames),
+                });
+                return true;
+            } else {
+                elizaLogger.error("No games data found.");
+                return false;
+            }
         } catch (error) {
             elizaLogger.error("Error fetching games schedule:", error);
-            callback({
-                text: "Error fetching today's games schedule. Please try again later.",
-                content: { error: error.message },
+            await callback({
+                text: "Sorry, I encountered an error while fetching the games schedule. Please try again later.",
             });
             return false;
         }
     },
+
     examples: [
         [
             {
@@ -126,10 +131,28 @@ ${cleanTextWithCitations(result.text)}`
                 },
             },
             {
-                user: "{{Billy}}",
+                user: "{{agent}}",
                 content: {
-                    text: "Here are today's scheduled games across major sports leagues:\n🏀 NBA Games\n🏒 NHL Games\n⚾ MLB Games",
-                    action: "SPORTS_GAMES",
+                    text: "For which sport?",
+                },
+            },
+            {
+                user: "{{user1}}",
+                content: {
+                    text: "Basketball",
+                },
+            },
+            {
+                user: "{{agent}}",
+                content: {
+                    text: "Let me check today's basketball games for you.",
+                    action: "GET_GAMES",
+                },
+            },
+            {
+                user: "{{agent}}",
+                content: {
+                    text: "Today's NBA games: Lakers vs. Warriors at 7:00 PM ET, Celtics vs. Heat at 8:30 PM ET.",
                 },
             },
         ],
@@ -137,16 +160,45 @@ ${cleanTextWithCitations(result.text)}`
             {
                 user: "{{user1}}",
                 content: {
-                    text: "Who's playing tonight?",
+                    text: "Are there any soccer matches today?",
                 },
             },
             {
-                user: "{{Billy}}",
+                user: "{{agent}}",
                 content: {
-                    text: "Let me check tonight's schedule for you! Here are all the games happening today.",
-                    action: "SPORTS_GAMES",
+                    text: "I'll check today's soccer matches for you.",
+                    action: "GET_TODAYS_SPORTS_GAMES",
+                },
+            },
+            {
+                user: "{{agent}}",
+                content: {
+                    text: "Today's soccer matches: Manchester United vs. Arsenal at 3:00 PM GMT, Real Madrid vs. Barcelona at 5:00 PM GMT.",
+                },
+            },
+        ],
+        [
+            {
+                user: "{{user1}}",
+                content: {
+                    text: "What time is the Yankees game today?",
+                },
+            },
+            {
+                user: "{{agent}}",
+                content: {
+                    text: "I'll check the Yankees' schedule for today.",
+                    action: "GET_TODAYS_SPORTS_GAMES",
+                },
+            },
+            {
+                user: "{{agent}}",
+                content: {
+                    text: "The New York Yankees are playing the Boston Red Sox at 7:05 PM ET.",
                 },
             },
         ],
     ],
 } as Action;
+
+export default getGames;

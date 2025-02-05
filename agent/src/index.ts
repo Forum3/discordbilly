@@ -85,18 +85,18 @@ import { thirdwebPlugin } from "@elizaos/plugin-thirdweb";
 import { tonPlugin } from "@elizaos/plugin-ton";
 import { squidRouterPlugin } from "@elizaos/plugin-squid-router";
 import { webSearchPlugin } from "@elizaos/plugin-web-search";
-//import { perplexityPlugin } from "@elizaos/plugin-perplexity";
-
 import Database from "better-sqlite3";
 import fs from "fs";
 import net from "net";
 import path from "path";
 import { fileURLToPath } from "url";
 import yargs from "yargs";
+import { RAGKnowledgeManager } from "@elizaos/core";
 
 //import sportsNewsPlugin from "@elizaos/plugin-sportsnews";
 import getBetsPlugin from "@elizaos/plugin-getbets";
 import getGamesPlugin from "@elizaos/plugin-get-games";
+import { PerplexitySearchPlugin } from "@elizaos/plugin-perplexity-search";
 
 const __filename = fileURLToPath(import.meta.url); // get the resolved path to the file
 const __dirname = path.dirname(__filename); // get the name of the directory
@@ -475,53 +475,52 @@ export function getTokenForProvider(
 }
 
 function initializeDatabase(dataDir: string) {
-    // if (process.env.POSTGRES_URL) {
-    //     elizaLogger.info("Initializing PostgreSQL connection...");
-    //     const db2 = new PostgresDatabaseAdapter({
-    //         connectionString: process.env.POSTGRES_URL,
-    //         parseInputs: true,
-    //     });
-
-    //     // Test the connection
-    //     db2.init()
-    //         .then(() => {
-    //             elizaLogger.success(
-    //                 "Successfully connected to PostgreSQL database"
-    //             );
-    //         })
-    //         .catch((error) => {
-    //             elizaLogger.error("Failed to connect to PostgreSQL:", error);
-    //         });
-
-    //     return db2;
-    //     //***************************************************************************** */
-
-    //     // } else if (process.env.PGLITE_DATA_DIR) {
-    //     //     elizaLogger.info("Initializing PgLite adapter...");
-    //     //     // `dataDir: memory://` for in memory pg
-    //     //     const db = new PGLiteDatabaseAdapter({
-    //     //         dataDir: process.env.PGLITE_DATA_DIR,
-    //     //     });
-    //     //     return db;
-    //     //
-    // } else {
-    const filePath =
-        process.env.SQLITE_FILE ?? path.resolve(dataDir, "db.sqlite");
-    elizaLogger.info(`Initializing SQLite database at ${filePath}...`);
-    const db = new SqliteDatabaseAdapter(new Database(filePath));
-
-    // Test the connection
-    db.init()
-        .then(() => {
-            elizaLogger.success("Successfully connected to SQLite database");
-        })
-        .catch((error) => {
-            elizaLogger.error("Failed to connect to SQLite:", error);
+    if (process.env.POSTGRES_URL) {
+        elizaLogger.info("Initializing PostgreSQL connection...");
+        const db = new PostgresDatabaseAdapter({
+            connectionString: process.env.POSTGRES_URL,
+            parseInputs: true,
         });
 
-    return db;
+        db.init()
+            .then(() => {
+                elizaLogger.success(
+                    "Successfully connected to PostgreSQL database"
+                );
+            })
+            .catch((error) => {
+                elizaLogger.error("Failed to connect to PostgreSQL:", error);
+            });
+
+        return db;
+        //***************************************************************************** */
+        // } else if (process.env.PGLITE_DATA_DIR) {
+        //     elizaLogger.info("Initializing PgLite adapter...");
+        //     // `dataDir: memory://` for in memory pg
+        //     const db = new PGLiteDatabaseAdapter({
+        //         dataDir: process.env.PGLITE_DATA_DIR,
+        //     });
+        //     return db;
+        // } else {
+        //     const filePath =
+        //         process.env.SQLITE_FILE ?? path.resolve(dataDir, "db.sqlite");
+        //     elizaLogger.info(`Initializing SQLite database at ${filePath}...`);
+        //     const db = new SqliteDatabaseAdapter(new Database(filePath));
+
+        //     // Test the connection
+        //     db.init()
+        //         .then(() => {
+        //             elizaLogger.success(
+        //                 "Successfully connected to SQLite database"
+        //             );
+        //         })
+        //         .catch((error) => {
+        //             elizaLogger.error("Failed to connect to SQLite:", error);
+        //         });
+
+        //     return db;
+    }
 }
-//}
 
 // also adds plugins from character file into the runtime
 export async function initializeClients(
@@ -715,10 +714,9 @@ export async function createAgent(
             //sportsNewsPlugin,
             getGamesPlugin,
             getBetsPlugin,
-            getSecret(character, "CONFLUX_CORE_PRIVATE_KEY")
-                ? confluxPlugin
-                : null,
-            nodePlugin,
+            //webSearchPlugin,
+            PerplexitySearchPlugin,
+
             getSecret(character, "TAVILY_API_KEY") ? webSearchPlugin : null,
             getSecret(character, "SOLANA_PUBLIC_KEY") ||
             (getSecret(character, "WALLET_PUBLIC_KEY") &&
@@ -729,11 +727,7 @@ export async function createAgent(
                 ? solanaAgentkitPlguin
                 : null,
             getSecret(character, "AUTONOME_JWT_TOKEN") ? autonomePlugin : null,
-            (getSecret(character, "NEAR_ADDRESS") ||
-                getSecret(character, "NEAR_WALLET_PUBLIC_KEY")) &&
-            getSecret(character, "NEAR_WALLET_SECRET_KEY")
-                ? nearPlugin
-                : null,
+
             getSecret(character, "EVM_PUBLIC_KEY") ||
             (getSecret(character, "WALLET_PUBLIC_KEY") &&
                 getSecret(character, "WALLET_PUBLIC_KEY")?.startsWith("0x"))

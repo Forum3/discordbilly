@@ -1,1 +1,1 @@
-export * from "./getGames.ts";
+export { getGames } from "./getGames.ts";

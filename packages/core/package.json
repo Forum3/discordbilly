@@ -65,7 +65,6 @@
         "typescript": "5.6.3"
     },
     "dependencies": {
-        "@elizaos/plugin-get-games": "workspace:*",
         "@ai-sdk/anthropic": "0.0.56",
         "@ai-sdk/google": "0.0.55",
         "@ai-sdk/google-vertex": "0.0.43",

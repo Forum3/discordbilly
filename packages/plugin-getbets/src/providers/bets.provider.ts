@@ -1,6 +1,6 @@
 import { Provider, IAgentRuntime, Memory, State } from "@elizaos/core";
-import pkg from "pg";
-const { Pool } = pkg;
+import { pool } from "../db";
+
 interface BetItem {
     condition_id: string;
     outcome: string;
@@ -9,14 +9,9 @@ interface BetItem {
     date_created: Date;
 }
 
-const pool = new Pool({
-    connectionString:
-        "postgresql://neondb_owner:JRPmb0YeDj1n@ep-soft-sun-a5c7o9gz-pooler.us-east-2.aws.neon.tech/neondb?sslmode=require",
-});
-
 export const betProvider: Provider = {
     get: async (
-        _runtime: IAgentRuntime,
+        runtime: IAgentRuntime,
         message: Memory,
         _state?: State
     ): Promise<string> => {
@@ -36,14 +31,18 @@ export const betProvider: Provider = {
             const query = `
                 SELECT condition_id, outcome, price, amount, date_created
                 FROM dailybetdata
-                WHERE executed = false
-                AND date_created >= NOW() - INTERVAL '24 hours'
+                WHERE executed = true
+                AND date_created::date = CURRENT_DATE
                 ORDER BY amount DESC
-                LIMIT 5
+                LIMIT 10
             `;
 
-            const result = await pool.query(query);
+            const result = await pool.query(query, [runtime.agentId]);
             const bets: BetItem[] = result.rows;
+
+            if (bets.length === 0) {
+                return "No bets placed in the last 24 hours.";
+            }
 
             return bets
                 .map(
@@ -57,7 +56,7 @@ export const betProvider: Provider = {
                 .join("\n\n");
         } catch (error) {
             console.error("Error in bets provider:", error);
-            return "Unable to fetch betting opportunities right now.";
+            return "Unable to fetch betting history right now.";
         }
     },
 };

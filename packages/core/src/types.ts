@@ -875,6 +875,7 @@ export type Character = {
     };
     /**Optinal Parent characters to inherit information from */
     extends?: string[];
+    ragKnowledge?: (string | { path: string; shared?: boolean })[];
 };
 
 /**

@@ -8,11 +8,8 @@
     "exports": {
         "./package.json": "./package.json",
         ".": {
-            "import": {
-                "@elizaos/source": "./src/index.ts",
-                "types": "./dist/index.d.ts",
-                "default": "./dist/index.js"
-            }
+            "types": "./dist/index.d.ts",
+            "import": "./dist/index.js"
         }
     },
     "files": [
@@ -20,13 +17,21 @@
     ],
     "dependencies": {
         "@elizaos/core": "workspace:*",
-        "rss-parser": "^3.13.0",
+        "openai": "^4.28.0",
+        "punycode": "^2.3.1"
+    },
+    "peerDependencies": {
+        "@elizaos/core": "workspace:*",
+        "whatwg-url": "7.1.0"
+    },
+    "devDependencies": {
         "tsup": "8.3.5",
-        "openai": "^4.28.0"
+        "whatwg-url": "7.1.0",
+        "@types/node": "^20.0.0"
     },
     "scripts": {
-        "build": "tsup --format esm --dts",
-        "dev": "tsup --format esm --dts --watch",
+        "build": "tsup",
+        "dev": "tsup --watch",
         "lint": "eslint --fix  --cache ."
     }
 }
