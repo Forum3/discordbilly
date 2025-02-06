@@ -403,10 +403,9 @@ export class TwitterPostClient {
                 error.linted = true; // make linter happy since catch needs a variable
                 // If not JSON, clean the raw content
                 cleanedContent = newTweetContent
-                    .replace(/^\s*{?\s*"text":\s*"|"\s*}?\s*$/g, "") // Remove JSON-like wrapper
-                    .replace(/^['"](.*)['"]$/g, "$1") // Remove quotes
-                    .replace(/\\"/g, '"') // Unescape quotes
-                    .replace(/\\n/g, "\n") // Unescape newlines
+                    .replace(/```json\s*/g, "") // Remove ```json
+                    .replace(/```\s*/g, "") // Remove any remaining ```
+                    .replaceAll(/\\n/g, "\n")
                     .trim();
             }
 
@@ -585,10 +584,9 @@ export class TwitterPostClient {
             } catch (error) {
                 error.linted = true;
                 cleanedContent = newTweetContent
-                    .replace(/^\s*{?\s*"text":\s*"|"\s*}?\s*$/g, "") // Remove JSON-like wrapper
-                    .replace(/^['"](.*)['"]$/g, "$1") // Remove quotes
-                    .replace(/\\"/g, '"') // Unescape quotes
-                    .replace(/\\n/g, "\n") // Unescape newlines
+                    .replace(/```json\s*/g, "") // Remove ```json
+                    .replace(/```\s*/g, "") // Remove any remaining ```
+                    .replaceAll(/\\n/g, "\n")
                     .trim();
             }
 
@@ -728,10 +726,9 @@ export class TwitterPostClient {
 
         // First clean up any markdown and newlines
         const cleanedResponse = response
-            .replace(/^\s*{?\s*"text":\s*"|"\s*}?\s*$/g, "") // Remove JSON-like wrapper
-            .replace(/^['"](.*)['"]$/g, "$1") // Remove quotes
-            .replace(/\\"/g, '"') // Unescape quotes
-            .replace(/\\n/g, "\n") // Unescape newlines
+            .replace(/```json\s*/g, "") // Remove ```json
+            .replace(/```\s*/g, "") // Remove any remaining ```
+            .replaceAll(/\\n/g, "\n")
             .trim();
 
         // Try to parse as JSON first
