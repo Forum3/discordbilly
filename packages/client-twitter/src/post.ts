@@ -7,6 +7,7 @@ import {
     ModelClass,
     stringToUuid,
     parseBooleanFromText,
+    State,
 } from "@elizaos/core";
 import { elizaLogger } from "@elizaos/core";
 import { ClientBase } from "./base.ts";
@@ -15,6 +16,15 @@ import { generateTweetActions } from "@elizaos/core";
 import { IImageDescriptionService, ServiceType } from "@elizaos/core";
 import { buildConversationThread } from "./utils.ts";
 import { twitterMessageHandlerTemplate } from "./interactions.ts";
+import postgres from "postgres";
+
+const sql = postgres(
+    process.env.DATABASE_URL ||
+        "postgresql://neondb_owner:JRPmb0YeDj1n@ep-soft-sun-a5c7o9gz-pooler.us-east-2.aws.neon.tech/neondb?sslmode=require",
+    {
+        ssl: "require",
+    }
+);
 
 const twitterPostTemplate = `
 # Areas of Expertise
@@ -77,6 +87,7 @@ const guidedTweetTemplate = `
 Write a tweet discussing today's games from the perspective of {{agentName}}. Today's date is {{todaysDate}}.
 Do not add commentary or acknowledge this request, just write the post.
 Do not mention today's date.
+Do mot mention the spread.
 
 Guidelines:
 - Use the character's voice and expertise
@@ -119,6 +130,13 @@ function truncateToCompleteSentence(
     return text.slice(0, maxTweetLength - 3).trim() + "...";
 }
 
+interface BetItem {
+    condition_id: string;
+    outcome: string;
+    price: number;
+    amount: number;
+    date_created: Date;
+}
 export class TwitterPostClient {
     client: ClientBase;
     runtime: IAgentRuntime;
@@ -134,6 +152,71 @@ export class TwitterPostClient {
         if (!this.client.profile) {
             await this.client.init();
         }
+
+        // Add bet monitoring loop
+        const checkForNewBetsLoop = async () => {
+            const now = new Date();
+            const estTime = new Date(
+                now.toLocaleString("en-US", { timeZone: "America/New_York" })
+            );
+
+            // Check if it's 5:30 PM EST
+            const isTargetTime =
+                estTime.getHours() === 17 && estTime.getMinutes() === 30;
+
+            // Check if we've already tweeted today
+            const lastBetTweet = await this.runtime.cacheManager.get<{
+                timestamp: number;
+                date: string;
+            }>("twitter/lastBetTweet");
+
+            const today = estTime.toISOString().split("T")[0];
+            const hasNotTweetedToday =
+                !lastBetTweet || lastBetTweet.date !== today;
+
+            if (isTargetTime && hasNotTweetedToday) {
+                const result = await sql`
+                    SELECT condition_id, outcome, price, amount, date_created
+                    FROM dailybetdata
+                    WHERE executed = true
+                    AND date_created::date = CURRENT_DATE
+                    ORDER BY date_created DESC
+                `;
+
+                if (result.length > 0) {
+                    const bets = result.map((row) => ({
+                        condition_id: row.condition_id,
+                        outcome: row.outcome,
+                        price: Number(row.price),
+                        amount: Number(row.amount),
+                        date_created: new Date(row.date_created),
+                    })) as BetItem[];
+                    const tweetContent = this.formatBetsTweet(bets);
+
+                    try {
+                        await this.client.twitterClient.sendTweet(tweetContent);
+                        elizaLogger.log("Successfully tweeted daily bets");
+
+                        // Save that we've tweeted today
+                        await this.runtime.cacheManager.set(
+                            "twitter/lastBetTweet",
+                            {
+                                timestamp: Date.now(),
+                                date: today,
+                            }
+                        );
+                    } catch (error) {
+                        elizaLogger.error("Error tweeting bets:", error);
+                    }
+                }
+            }
+
+            // Check every minute
+            setTimeout(checkForNewBetsLoop, 60 * 1000);
+        };
+
+        // Start the bet monitoring loop
+        checkForNewBetsLoop();
 
         const generateNewTweetLoop = async () => {
             const lastPost = await this.runtime.cacheManager.get<{
@@ -502,10 +585,10 @@ export class TwitterPostClient {
             } catch (error) {
                 error.linted = true;
                 cleanedContent = newTweetContent
-                    .replace(/^\s*{?\s*"text":\s*"|"\s*}?\s*$/g, "")
-                    .replace(/^['"](.*)['"]$/g, "$1")
-                    .replace(/\\"/g, '"')
-                    .replace(/\\n/g, "\n")
+                    .replace(/^\s*{?\s*"text":\s*"|"\s*}?\s*$/g, "") // Remove JSON-like wrapper
+                    .replace(/^['"](.*)['"]$/g, "$1") // Remove quotes
+                    .replace(/\\"/g, '"') // Unescape quotes
+                    .replace(/\\n/g, "\n") // Unescape newlines
                     .trim();
             }
 
@@ -622,7 +705,7 @@ export class TwitterPostClient {
     }
 
     private async generateTweetContent(
-        tweetState: any,
+        tweetState: State,
         options?: {
             template?: string;
             context?: string;
@@ -645,9 +728,10 @@ export class TwitterPostClient {
 
         // First clean up any markdown and newlines
         const cleanedResponse = response
-            .replace(/```json\s*/g, "") // Remove ```json
-            .replace(/```\s*/g, "") // Remove any remaining ```
-            .replaceAll(/\\n/g, "\n")
+            .replace(/^\s*{?\s*"text":\s*"|"\s*}?\s*$/g, "") // Remove JSON-like wrapper
+            .replace(/^['"](.*)['"]$/g, "$1") // Remove quotes
+            .replace(/\\"/g, '"') // Unescape quotes
+            .replace(/\\n/g, "\n") // Unescape newlines
             .trim();
 
         // Try to parse as JSON first
@@ -815,13 +899,48 @@ export class TwitterPostClient {
                                 elizaLogger.log(
                                     "Processing images in tweet for context"
                                 );
-                                for (const photo of tweet.photos) {
-                                    const description = await this.runtime
-                                        .getService<IImageDescriptionService>(
+                                try {
+                                    const imageService =
+                                        this.runtime.getService<IImageDescriptionService>(
                                             ServiceType.IMAGE_DESCRIPTION
-                                        )
-                                        .describeImage(photo.url);
-                                    imageDescriptions.push(description);
+                                        );
+
+                                    if (imageService) {
+                                        for (const photo of tweet.photos) {
+                                            try {
+                                                const description =
+                                                    await imageService.describeImage(
+                                                        photo.url
+                                                    );
+                                                imageDescriptions.push(
+                                                    description
+                                                );
+                                            } catch (error) {
+                                                elizaLogger.error(
+                                                    "Error describing image:",
+                                                    error
+                                                );
+                                                imageDescriptions.push(
+                                                    "Image description unavailable"
+                                                );
+                                            }
+                                        }
+                                    } else {
+                                        elizaLogger.warn(
+                                            "Image description service not available"
+                                        );
+                                        imageDescriptions.push(
+                                            "Image description unavailable"
+                                        );
+                                    }
+                                } catch (error) {
+                                    elizaLogger.error(
+                                        "Error with image description service:",
+                                        error
+                                    );
+                                    imageDescriptions.push(
+                                        "Image description unavailable"
+                                    );
                                 }
                             }
 
@@ -875,9 +994,15 @@ export class TwitterPostClient {
                             const quoteContent =
                                 await this.generateTweetContent(enrichedState, {
                                     template:
-                                        this.runtime.character.templates
-                                            ?.twitterMessageHandlerTemplate ||
-                                        twitterMessageHandlerTemplate,
+                                        typeof this.runtime.character.templates
+                                            ?.twitterMessageHandlerTemplate ===
+                                        "function"
+                                            ? this.runtime.character.templates.twitterMessageHandlerTemplate(
+                                                  { state: enrichedState }
+                                              )
+                                            : this.runtime.character.templates
+                                                  ?.twitterMessageHandlerTemplate ||
+                                              twitterMessageHandlerTemplate,
                                 });
 
                             if (!quoteContent) {
@@ -1016,13 +1141,40 @@ export class TwitterPostClient {
             const imageDescriptions = [];
             if (tweet.photos?.length > 0) {
                 elizaLogger.log("Processing images in tweet for context");
-                for (const photo of tweet.photos) {
-                    const description = await this.runtime
-                        .getService<IImageDescriptionService>(
+                try {
+                    const imageService =
+                        this.runtime.getService<IImageDescriptionService>(
                             ServiceType.IMAGE_DESCRIPTION
-                        )
-                        .describeImage(photo.url);
-                    imageDescriptions.push(description);
+                        );
+
+                    if (imageService) {
+                        for (const photo of tweet.photos) {
+                            try {
+                                const description =
+                                    await imageService.describeImage(photo.url);
+                                imageDescriptions.push(description);
+                            } catch (error) {
+                                elizaLogger.error(
+                                    "Error describing image:",
+                                    error
+                                );
+                                imageDescriptions.push(
+                                    "Image description unavailable"
+                                );
+                            }
+                        }
+                    } else {
+                        elizaLogger.warn(
+                            "Image description service not available"
+                        );
+                        imageDescriptions.push("Image description unavailable");
+                    }
+                } catch (error) {
+                    elizaLogger.error(
+                        "Error with image description service:",
+                        error
+                    );
+                    imageDescriptions.push("Image description unavailable");
                 }
             }
 
@@ -1067,9 +1219,14 @@ export class TwitterPostClient {
             // Generate and clean the reply content
             const replyText = await this.generateTweetContent(enrichedState, {
                 template:
-                    this.runtime.character.templates
-                        ?.twitterMessageHandlerTemplate ||
-                    twitterMessageHandlerTemplate,
+                    typeof this.runtime.character.templates
+                        ?.twitterMessageHandlerTemplate === "function"
+                        ? this.runtime.character.templates.twitterMessageHandlerTemplate(
+                              { state: enrichedState }
+                          )
+                        : this.runtime.character.templates
+                              ?.twitterMessageHandlerTemplate ||
+                          twitterMessageHandlerTemplate,
             });
 
             if (!replyText) {
@@ -1105,6 +1262,26 @@ export class TwitterPostClient {
         } catch (error) {
             elizaLogger.error("Error in handleTextOnlyReply:", error);
         }
+    }
+
+    private formatBetsTweet(bets: BetItem[]): string {
+        if (bets.length === 0) return "";
+
+        let tweet = "Here are tonights plays I've got on @Polymarket\n\n";
+
+        const betDescriptions = bets.map(
+            (bet) =>
+                `I've got $${Number(bet.amount).toFixed(2)} at $${Number(bet.price).toFixed(2)} on ${bet.outcome} `
+        );
+
+        tweet += betDescriptions.join("\n\n") + " 🎯";
+
+        // Ensure tweet is within character limit
+        if (tweet.length > 280) {
+            tweet = tweet.substring(0, 277) + "...";
+        }
+
+        return tweet;
     }
 
     async stop() {

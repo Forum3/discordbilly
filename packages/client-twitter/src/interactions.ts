@@ -58,13 +58,14 @@ export const twitterShouldRespondTemplate = (targetUsersStr: string) =>
 
 Response options are RESPOND, IGNORE and STOP.
 
-PRIORITY RULE: ALWAYS RESPOND to these users regardless of topic or message content: ${targetUsersStr}. Topic relevance should be ignored for these users.
+PRIORITY RULE: ALWAYS RESPOND to these users regardless of topic or message content: ${targetUsersStr}. Topic relevance should be ignored for these users. NEVER use hastags in your response.
 
 For other users:
 - {{agentName}} should RESPOND to messages directed at them
 - {{agentName}} should RESPOND to conversations relevant to their background
 - {{agentName}} should IGNORE irrelevant messages
 - {{agentName}} should IGNORE very short messages unless directly addressed
+- {{agentName}} should IGNORE questions that are not relevant to their background
 - {{agentName}} should STOP if asked to stop
 - {{agentName}} should STOP if conversation is concluded
 - {{agentName}} is in a room with other users and wants to be conversational, but not annoying.
@@ -89,18 +90,29 @@ Thread of Tweets You Are Replying To:
 export class TwitterInteractionClient {
     client: ClientBase;
     runtime: IAgentRuntime;
+    private targetUserCooldowns: Map<string, number> = new Map();
+    private COOLDOWN_HOURS = 12;
+    private taggedUserCooldowns: Map<string, number> = new Map();
+    private TAG_COOLDOWN_HOURS = 12;
+    private userInteractionCooldowns: Map<string, number> = new Map();
+    private INTERACTION_COOLDOWN_HOURS = 1;
+
     constructor(client: ClientBase, runtime: IAgentRuntime) {
         this.client = client;
         this.runtime = runtime;
     }
 
     async start() {
+        await this.loadCooldowns();
+        await this.loadTagCooldowns();
+        await this.loadInteractionCooldowns();
+        await this.loadCooldowns(); // Load saved cooldowns
         const handleTwitterInteractionsLoop = () => {
             this.handleTwitterInteractions();
             setTimeout(
                 handleTwitterInteractionsLoop,
                 Number(
-                    this.runtime.getSetting("TWITTER_POLL_INTERVAL") || 120
+                    this.runtime.getSetting("TWITTER_POLL_INTERVAL") || 1200
                 ) * 1000 // Default to 2 minutes
             );
         };
@@ -118,7 +130,7 @@ export class TwitterInteractionClient {
             const mentionCandidates = (
                 await this.client.fetchSearchTweets(
                     `@${twitterUsername}`,
-                    20,
+                    5,
                     SearchMode.Latest
                 )
             ).tweets;
@@ -138,11 +150,23 @@ export class TwitterInteractionClient {
                 elizaLogger.log("Processing target users:", TARGET_USERS);
 
                 if (TARGET_USERS.length > 0) {
+                    // Filter out users still in cooldown
+                    const now = Date.now();
+                    const availableUsers = TARGET_USERS.filter((username) => {
+                        const lastInteraction =
+                            this.targetUserCooldowns.get(username) || 0;
+                        const hoursSinceLastInteraction =
+                            (now - lastInteraction) / (1000 * 60 * 60);
+                        return hoursSinceLastInteraction >= this.COOLDOWN_HOURS;
+                    });
+
+                    elizaLogger.log("Available target users:", availableUsers);
+
                     // Create a map to store tweets by user
                     const tweetsByUser = new Map<string, Tweet[]>();
 
-                    // Fetch tweets from all target users
-                    for (const username of TARGET_USERS) {
+                    // Fetch tweets only from available users
+                    for (const username of availableUsers) {
                         try {
                             const userTweets = (
                                 await this.client.twitterClient.fetchSearchTweets(
@@ -179,6 +203,9 @@ export class TwitterInteractionClient {
 
                             if (validTweets.length > 0) {
                                 tweetsByUser.set(username, validTweets);
+                                // Update cooldown when processing tweets from this user
+                                this.targetUserCooldowns.set(username, now);
+                                await this.saveCooldowns(); // Persist cooldowns
                                 elizaLogger.log(
                                     `Found ${validTweets.length} valid tweets from ${username}`
                                 );
@@ -227,6 +254,13 @@ export class TwitterInteractionClient {
 
             // for each tweet candidate, handle the tweet
             for (const tweet of uniqueTweetCandidates) {
+                if (!(await this.canInteractWithUser(tweet.userId))) {
+                    elizaLogger.log(
+                        `Skipping tweet from user in cooldown: ${tweet.userId}`
+                    );
+                    continue;
+                }
+
                 if (
                     !this.client.lastCheckedTweetId ||
                     BigInt(tweet.id) > this.client.lastCheckedTweetId
@@ -444,6 +478,11 @@ export class TwitterInteractionClient {
 
         if (response.text) {
             try {
+                const processedText = await this.processTweetText(
+                    response.text
+                );
+                response.text = processedText;
+
                 const callback: HandlerCallback = async (response: Content) => {
                     const memories = await sendTweet(
                         this.client,
@@ -626,5 +665,105 @@ export class TwitterInteractionClient {
         });
 
         return thread;
+    }
+
+    private async saveCooldowns() {
+        // Persist cooldowns to cache
+        await this.runtime.cacheManager.set(
+            "twitter/target_user_cooldowns",
+            Object.fromEntries(this.targetUserCooldowns)
+        );
+    }
+
+    private async loadCooldowns() {
+        // Load cooldowns from cache
+        const saved = await this.runtime.cacheManager.get<
+            Record<string, number>
+        >("twitter/target_user_cooldowns");
+        if (saved) {
+            this.targetUserCooldowns = new Map(Object.entries(saved));
+        }
+    }
+
+    private async canTagUser(username: string): Promise<boolean> {
+        const now = Date.now();
+        const lastTagged = this.taggedUserCooldowns.get(username) || 0;
+        const hoursSinceLastTag = (now - lastTagged) / (1000 * 60 * 60);
+
+        if (hoursSinceLastTag < this.TAG_COOLDOWN_HOURS) {
+            elizaLogger.log(
+                `Skipping tag for ${username} - in cooldown period`
+            );
+            return false;
+        }
+
+        this.taggedUserCooldowns.set(username, now);
+        await this.saveTagCooldowns();
+        return true;
+    }
+
+    private async saveTagCooldowns() {
+        await this.runtime.cacheManager.set(
+            "twitter/tagged_user_cooldowns",
+            Object.fromEntries(this.taggedUserCooldowns)
+        );
+    }
+
+    private async loadTagCooldowns() {
+        const saved = await this.runtime.cacheManager.get<
+            Record<string, number>
+        >("twitter/tagged_user_cooldowns");
+        if (saved) {
+            this.taggedUserCooldowns = new Map(Object.entries(saved));
+        }
+    }
+
+    // Add this method to process tweet text before sending
+    private async processTweetText(text: string): Promise<string> {
+        const mentions = text.match(/@(\w+)/g) || [];
+
+        for (const mention of mentions) {
+            const username = mention.substring(1); // Remove @ symbol
+            if (!(await this.canTagUser(username))) {
+                // Replace @mention with just the name without @
+                text = text.replace(mention, username);
+            }
+        }
+
+        return text;
+    }
+
+    private async canInteractWithUser(userId: string): Promise<boolean> {
+        const now = Date.now();
+        const lastInteraction = this.userInteractionCooldowns.get(userId) || 0;
+        const hoursSinceLastInteraction =
+            (now - lastInteraction) / (1000 * 60 * 60);
+
+        if (hoursSinceLastInteraction < this.INTERACTION_COOLDOWN_HOURS) {
+            elizaLogger.log(
+                `Skipping interaction - user ${userId} in cooldown period`
+            );
+            return false;
+        }
+
+        this.userInteractionCooldowns.set(userId, now);
+        await this.saveInteractionCooldowns();
+        return true;
+    }
+
+    private async saveInteractionCooldowns() {
+        await this.runtime.cacheManager.set(
+            "twitter/user_interaction_cooldowns",
+            Object.fromEntries(this.userInteractionCooldowns)
+        );
+    }
+
+    private async loadInteractionCooldowns() {
+        const saved = await this.runtime.cacheManager.get<
+            Record<string, number>
+        >("twitter/user_interaction_cooldowns");
+        if (saved) {
+            this.userInteractionCooldowns = new Map(Object.entries(saved));
+        }
     }
 }
