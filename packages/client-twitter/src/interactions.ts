@@ -39,7 +39,7 @@ Recent interactions between {{agentName}} and other users:
 
 {{recentPosts}}
 
-# Task: Generate a post/reply in the voice, style and perspective of {{agentName}} (@{{twitterUserName}}) while using the thread of tweets as additional context:
+# Task: Generate a post/reply in the voice, ALWAYS on topic, style and perspective of {{agentName}} (@{{twitterUserName}}) while using the thread of tweets as additional context:
 Current Post:
 {{currentPost}}
 
@@ -64,6 +64,7 @@ For other users:
 - {{agentName}} should RESPOND to messages directed at them
 - {{agentName}} should RESPOND to conversations relevant to their background
 - {{agentName}} should IGNORE irrelevant messages
+- {{agentName}} should IGNORE Elon Musk
 - {{agentName}} should IGNORE very short messages unless directly addressed
 - {{agentName}} should IGNORE questions that are not relevant to their background
 - {{agentName}} should STOP if asked to stop
@@ -130,7 +131,7 @@ export class TwitterInteractionClient {
             const mentionCandidates = (
                 await this.client.fetchSearchTweets(
                     `@${twitterUsername}`,
-                    5,
+                    3,
                     SearchMode.Latest
                 )
             ).tweets;

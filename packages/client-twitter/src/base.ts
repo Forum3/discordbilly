@@ -32,7 +32,7 @@ type TwitterProfile = {
 };
 
 class RequestQueue {
-    private queue: (() => Promise<any>)[] = [];
+    private queue: (() => Promise<unknown>)[] = [];
     private processing: boolean = false;
 
     async add<T>(request: () => Promise<T>): Promise<T> {
@@ -514,7 +514,7 @@ export class ClientBase extends EventEmitter {
         // Get the most recent 20 mentions and interactions
         const mentionsAndInteractions = await this.fetchSearchTweets(
             `@${username}`,
-            20,
+            3,
             SearchMode.Latest
         );
 

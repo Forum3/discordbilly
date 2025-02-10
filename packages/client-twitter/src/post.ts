@@ -16,15 +16,15 @@ import { generateTweetActions } from "@elizaos/core";
 import { IImageDescriptionService, ServiceType } from "@elizaos/core";
 import { buildConversationThread } from "./utils.ts";
 import { twitterMessageHandlerTemplate } from "./interactions.ts";
-import postgres from "postgres";
+// import postgres from "postgres";
 
-const sql = postgres(
-    process.env.DATABASE_URL ||
-        "postgresql://neondb_owner:JRPmb0YeDj1n@ep-soft-sun-a5c7o9gz-pooler.us-east-2.aws.neon.tech/neondb?sslmode=require",
-    {
-        ssl: "require",
-    }
-);
+// const sql = postgres(
+//     process.env.DATABASE_URL ||
+//         "postgresql://neondb_owner:JRPmb0YeDj1n@ep-soft-sun-a5c7o9gz-pooler.us-east-2.aws.neon.tech/neondb?sslmode=require",
+//     {
+//         ssl: "require",
+//     }
+// );
 
 const twitterPostTemplate = `
 # Areas of Expertise
@@ -53,15 +53,16 @@ export const twitterActionTemplate =
 {{postDirections}}
 
 Guidelines:
+- Only respond to topical tweets
 - Highly selective engagement
 - Direct mentions are priority
 - Skip: low-effort content, off-topic, repetitive
 
 Actions (respond only with tags):
-[LIKE] - Resonates with interests (9.5/10)
+[LIKE] - Resonates with interests (8/10)
 [RETWEET] - Perfect character alignment (9/10)
 [QUOTE] - Can add unique value (8/10)
-[REPLY] - Memetic opportunity (9/10)
+[REPLY] - Memetic opportunity (8/10)
 
 Tweet:
 {{currentTweet}}
@@ -129,14 +130,7 @@ function truncateToCompleteSentence(
     // Fallback: Hard truncate and add ellipsis
     return text.slice(0, maxTweetLength - 3).trim() + "...";
 }
-
-interface BetItem {
-    condition_id: string;
-    outcome: string;
-    price: number;
-    amount: number;
-    date_created: Date;
-}
+const ACTION_COOLDOWN = 7 * 60 * 1000; // 7 minutes in milliseconds
 export class TwitterPostClient {
     client: ClientBase;
     runtime: IAgentRuntime;
@@ -144,6 +138,8 @@ export class TwitterPostClient {
     private isProcessing: boolean = false;
     private lastProcessTime: number = 0;
     private stopProcessingActions: boolean = false;
+    private lastActionTime: number = Date.now();
+    private readonly ACTION_COOLDOWN = 7 * 60 * 1000; // 7 minutes in milliseconds
 
     async start(
         postImmediately: boolean = false,
@@ -152,71 +148,6 @@ export class TwitterPostClient {
         if (!this.client.profile) {
             await this.client.init();
         }
-
-        // Add bet monitoring loop
-        const checkForNewBetsLoop = async () => {
-            const now = new Date();
-            const estTime = new Date(
-                now.toLocaleString("en-US", { timeZone: "America/New_York" })
-            );
-
-            // Check if it's 5:30 PM EST
-            const isTargetTime =
-                estTime.getHours() === 17 && estTime.getMinutes() === 30;
-
-            // Check if we've already tweeted today
-            const lastBetTweet = await this.runtime.cacheManager.get<{
-                timestamp: number;
-                date: string;
-            }>("twitter/lastBetTweet");
-
-            const today = estTime.toISOString().split("T")[0];
-            const hasNotTweetedToday =
-                !lastBetTweet || lastBetTweet.date !== today;
-
-            if (isTargetTime && hasNotTweetedToday) {
-                const result = await sql`
-                    SELECT condition_id, outcome, price, amount, date_created
-                    FROM dailybetdata
-                    WHERE executed = true
-                    AND date_created::date = CURRENT_DATE
-                    ORDER BY date_created DESC
-                `;
-
-                if (result.length > 0) {
-                    const bets = result.map((row) => ({
-                        condition_id: row.condition_id,
-                        outcome: row.outcome,
-                        price: Number(row.price),
-                        amount: Number(row.amount),
-                        date_created: new Date(row.date_created),
-                    })) as BetItem[];
-                    const tweetContent = this.formatBetsTweet(bets);
-
-                    try {
-                        await this.client.twitterClient.sendTweet(tweetContent);
-                        elizaLogger.log("Successfully tweeted daily bets");
-
-                        // Save that we've tweeted today
-                        await this.runtime.cacheManager.set(
-                            "twitter/lastBetTweet",
-                            {
-                                timestamp: Date.now(),
-                                date: today,
-                            }
-                        );
-                    } catch (error) {
-                        elizaLogger.error("Error tweeting bets:", error);
-                    }
-                }
-            }
-
-            // Check every minute
-            setTimeout(checkForNewBetsLoop, 60 * 1000);
-        };
-
-        // Start the bet monitoring loop
-        checkForNewBetsLoop();
 
         const generateNewTweetLoop = async () => {
             const lastPost = await this.runtime.cacheManager.get<{
@@ -342,6 +273,9 @@ export class TwitterPostClient {
 
     private async generateNewTweet() {
         elizaLogger.log("Generating new tweet");
+        if (await this.canPerformAction()) {
+            return;
+        }
 
         try {
             const roomId = stringToUuid(
@@ -520,6 +454,9 @@ export class TwitterPostClient {
 
     private async generateGuidedTweet() {
         elizaLogger.log("Generating guided tweet");
+        if (!(await this.canPerformAction())) {
+            return;
+        }
 
         try {
             const roomId = stringToUuid(
@@ -774,8 +711,7 @@ export class TwitterPostClient {
     }
 
     private async processTweetActions() {
-        if (this.isProcessing) {
-            elizaLogger.log("Already processing tweet actions, skipping");
+        if (!(await this.canPerformAction())) {
             return null;
         }
 
@@ -1261,27 +1197,79 @@ export class TwitterPostClient {
         }
     }
 
-    private formatBetsTweet(bets: BetItem[]): string {
-        if (bets.length === 0) return "";
-
-        let tweet = "Here are tonights plays I've got on @Polymarket\n\n";
-
-        const betDescriptions = bets.map(
-            (bet) =>
-                `I've got $${Number(bet.amount).toFixed(2)} at $${Number(bet.price).toFixed(2)} on ${bet.outcome} `
-        );
-
-        tweet += betDescriptions.join("\n\n") + " 🎯";
-
-        // Ensure tweet is within character limit
-        if (tweet.length > 280) {
-            tweet = tweet.substring(0, 277) + "...";
-        }
-
-        return tweet;
-    }
-
     async stop() {
         this.stopProcessingActions = true;
+    }
+    private async canPerformAction(): Promise<boolean> {
+        const now = Date.now();
+        if (now - this.lastActionTime < ACTION_COOLDOWN) {
+            // elizaLogger.log(
+            //     `Waiting for action cooldown. Next action available in ${Math.ceil((ACTION_COOLDOWN - (now - this.lastActionTime)) / 1000)} seconds`
+            // );
+            return false;
+        }
+        this.lastActionTime = Date.now();
+        return true;
+    }
+
+    private async enforceActionCooldown(): Promise<boolean> {
+        if (this.isProcessing) {
+            elizaLogger.log("Already processing an action");
+            return false;
+        }
+
+        const now = Date.now();
+        const timeSinceLastAction = now - this.lastActionTime;
+
+        if (timeSinceLastAction < this.ACTION_COOLDOWN) {
+            elizaLogger.log(
+                `Action cooldown in effect. ${Math.ceil((this.ACTION_COOLDOWN - timeSinceLastAction) / 1000)}s remaining`
+            );
+            return false;
+        }
+
+        this.isProcessing = true;
+        this.lastActionTime = now;
+        return true;
+    }
+
+    private releaseActionLock(): void {
+        this.isProcessing = false;
+    }
+
+    private async sendTweet(
+        content: string,
+        inReplyTo?: string
+    ): Promise<boolean> {
+        try {
+            if (!(await this.enforceActionCooldown())) {
+                return false;
+            }
+
+            // Attempt to send the tweet
+            const result = await this.client.requestQueue.add(
+                async () =>
+                    await this.client.twitterClient.sendTweet(
+                        content,
+                        inReplyTo
+                    )
+            );
+
+            const body = await result.json();
+            const success = !!body?.data?.create_tweet?.tweet_results?.result;
+
+            if (success) {
+                elizaLogger.log("Successfully posted tweet");
+            } else {
+                elizaLogger.error("Tweet creation failed:", body);
+            }
+
+            return success;
+        } catch (error) {
+            elizaLogger.error("Error sending tweet:", error);
+            return false;
+        } finally {
+            this.releaseActionLock();
+        }
     }
 }
