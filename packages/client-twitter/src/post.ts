@@ -18,6 +18,7 @@ import { buildConversationThread } from "./utils.ts";
 import { twitterMessageHandlerTemplate } from "./interactions.ts";
 // import postgres from "postgres";
 
+// // eslint-disable-next-line @typescript-eslint/no-unused-vars
 // const sql = postgres(
 //     process.env.DATABASE_URL ||
 //         "postgresql://neondb_owner:JRPmb0YeDj1n@ep-soft-sun-a5c7o9gz-pooler.us-east-2.aws.neon.tech/neondb?sslmode=require",
@@ -203,7 +204,7 @@ export class TwitterPostClient {
 
         const processActionsLoop = async () => {
             const actionInterval =
-                parseInt(this.runtime.getSetting("ACTION_INTERVAL")) || 300000; // Default to 5 minutes
+                parseInt(this.runtime.getSetting("ACTION_INTERVAL")) || 600000; // Default to 5 minutes
 
             while (!this.stopProcessingActions) {
                 try {
@@ -1199,6 +1200,8 @@ export class TwitterPostClient {
 
     async stop() {
         this.stopProcessingActions = true;
+        //await this.client.requestQueue.close();
+        elizaLogger.log("Twitter post client stopped");
     }
     private async canPerformAction(): Promise<boolean> {
         const now = Date.now();

@@ -5,6 +5,7 @@ const { Pool } = pkg;
 export const pool = new Pool({
     connectionString:
         "postgresql://neondb_owner:JRPmb0YeDj1n@ep-soft-sun-a5c7o9gz-pooler.us-east-2.aws.neon.tech/neondb?sslmode=require",
+    idleTimeoutMillis: 30000,
 });
 
 // Handle pool errors

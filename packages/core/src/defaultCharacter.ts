@@ -3,8 +3,8 @@ import { Character, ModelProviderName, Clients } from "./types.ts";
 
 export const defaultCharacter: Character = {
     clients: [
-        Clients.TELEGRAM,
-        Clients.DIRECT,
+        //Clients.TELEGRAM,
+        //Clients.DIRECT,
         // Clients.DISCORD,
         Clients.TWITTER,
     ],

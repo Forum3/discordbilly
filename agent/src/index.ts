@@ -94,7 +94,7 @@ import yargs from "yargs";
 import { RAGKnowledgeManager } from "@elizaos/core";
 
 //import sportsNewsPlugin from "@elizaos/plugin-sportsnews";
-import getBetsPlugin from "@elizaos/plugin-getbets";
+//import getBetsPlugin from "@elizaos/plugin-getbets";
 import getGamesPlugin from "@elizaos/plugin-get-games";
 import { PerplexitySearchPlugin } from "@elizaos/plugin-perplexity-search";
 
@@ -713,7 +713,7 @@ export async function createAgent(
             bootstrapPlugin,
             //sportsNewsPlugin,
             getGamesPlugin,
-            getBetsPlugin,
+            //getBetsPlugin,
             //webSearchPlugin,
             PerplexitySearchPlugin,
 
