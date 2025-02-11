@@ -128,6 +128,7 @@ export class TwitterInteractionClient {
         elizaLogger.log("Checking Twitter interactions");
 
         // Read from environment variable, fallback to default list if not set
+        const targetUsersStr = this.runtime.getSetting("TWITTER_TARGET_USERS");
 
         const twitterUsername = this.client.profile.username;
         try {
@@ -146,9 +147,11 @@ export class TwitterInteractionClient {
             );
             let uniqueTweetCandidates = [...mentionCandidates];
             // Only process target users if configured
-            if (this.client.twitterConfig.TWITTER_TARGET_USERS.length) {
-                const TARGET_USERS =
-                    this.client.twitterConfig.TWITTER_TARGET_USERS;
+            if (targetUsersStr && targetUsersStr.trim()) {
+                const TARGET_USERS = targetUsersStr
+                    .split(",")
+                    .map((u) => u.trim())
+                    .filter((u) => u.length > 0); // Filter out empty strings after split
 
                 elizaLogger.log("Processing target users:", TARGET_USERS);
 
@@ -334,10 +337,7 @@ export class TwitterInteractionClient {
 
             elizaLogger.log("Finished checking Twitter interactions");
         } catch (error) {
-            elizaLogger.error(
-                "Error handling Twitter interactions:",
-                error instanceof Error ? error.message : String(error)
-            );
+            elizaLogger.error("Error handling Twitter interactions:", error);
         }
     }
 
@@ -425,18 +425,17 @@ export class TwitterInteractionClient {
         }
 
         // 1. Get the raw target users string from settings
-        const validTargetUsersStr =
-            this.client.twitterConfig.TWITTER_TARGET_USERS.join(",");
+        const targetUsersStr = this.runtime.getSetting("TWITTER_TARGET_USERS");
 
         // 2. Process the string to get valid usernames
-        // const validTargetUsersStr =
-        //     targetUsersStr && targetUsersStr.trim()
-        //         ? targetUsersStr
-        //               .split(",") // Split by commas: "user1,user2" -> ["user1", "user2"]
-        //               .map((u) => u.trim()) // Remove whitespace: [" user1 ", "user2 "] -> ["user1", "user2"]
-        //               .filter((u) => u.length > 0)
-        //               .join(",")
-        //         : "";
+        const validTargetUsersStr =
+            targetUsersStr && targetUsersStr.trim()
+                ? targetUsersStr
+                      .split(",") // Split by commas: "user1,user2" -> ["user1", "user2"]
+                      .map((u) => u.trim()) // Remove whitespace: [" user1 ", "user2 "] -> ["user1", "user2"]
+                      .filter((u) => u.length > 0)
+                      .join(",")
+                : "";
 
         const shouldRespondContext = composeContext({
             state,
@@ -476,26 +475,16 @@ export class TwitterInteractionClient {
             modelClass: ModelClass.LARGE,
         });
 
-        const cleanResponse = (text: string): string => {
-            // Remove quotes
-            let cleaned = text.replace(/^['"](.*)['"]$/, "$1");
+        response.text = this.cleanResponseText(response.text);
 
-            // If response is JSON-like, extract the text field
-            try {
-                const parsed = JSON.parse(cleaned);
-                if (parsed.text) {
-                    cleaned = parsed.text;
-                }
-                // eslint-disable-next-line @typescript-eslint/no-unused-vars
-            } catch (e) {
-                // Not JSON, use as-is
-            }
+        const removeQuotes = (str: string) =>
+            str.replace(/^['"](.*)['"]$/, "$1");
 
-            return cleaned.trim();
-        };
+        const stringId = stringToUuid(tweet.id + "-" + this.runtime.agentId);
 
-        // Then update the response cleaning:
-        response.text = cleanResponse(response.text);
+        response.inReplyTo = stringId;
+
+        response.text = removeQuotes(response.text);
 
         if (response.text) {
             try {
@@ -763,8 +752,16 @@ export class TwitterInteractionClient {
         userId: string,
         tweetText: string
     ): Promise<boolean> {
-        // Always allow interactions with mentions
-        if (tweetText.includes(`@${this.client.profile.username}`)) {
+        const username = this.runtime.getSetting("TWITTER_USERNAME");
+        // Check both @username and @ username formats
+        if (
+            username &&
+            (tweetText.includes(`@${username}`) ||
+                tweetText.includes(`@ ${username}`))
+        ) {
+            elizaLogger.log(
+                `Mention detected for @${username}, bypassing cooldown`
+            );
             return true;
         }
         const now = Date.now();
@@ -798,5 +795,24 @@ export class TwitterInteractionClient {
         if (saved) {
             this.userInteractionCooldowns = new Map(Object.entries(saved));
         }
+    }
+
+    private cleanResponseText(text: string): string {
+        try {
+            // Try parsing as JSON first
+            const parsed = JSON.parse(text);
+            if (typeof parsed === "object" && parsed.text) {
+                return parsed.text;
+            }
+            // eslint-disable-next-line @typescript-eslint/no-unused-vars
+        } catch (e) {
+            // Not JSON, continue with string cleaning
+        }
+
+        // Remove quotes and clean up any remaining JSON-like formatting
+        return text
+            .replace(/^["'](.*)["']$/, "$1")
+            .replace(/^{[\s\S]*"text":\s*"([\s\S]*)"[\s\S]*}$/, "$1")
+            .trim();
     }
 }
