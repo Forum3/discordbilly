@@ -54,16 +54,16 @@ export const twitterActionTemplate =
 {{postDirections}}
 
 Guidelines:
+- Direct mentions are priority IF they are on-topic
 - Only respond to topical tweets
 - Highly selective engagement
-- Direct mentions are priority
 - Skip: low-effort content, off-topic, repetitive
 
 Actions (respond only with tags):
-[LIKE] - Resonates with interests (8/10)
+[LIKE] - Resonates with interests (9/10)
 [RETWEET] - Perfect character alignment (9/10)
 [QUOTE] - Can add unique value (8/10)
-[REPLY] - Memetic opportunity (8/10)
+[REPLY] - Memetic opportunity (9.5/10)
 
 Tweet:
 {{currentTweet}}
@@ -71,8 +71,8 @@ Tweet:
 # Respond with qualifying action tags only.` + postActionResponseFooter;
 
 const MAX_TWEET_LENGTH = 240;
-const GUIDED_TWEET_MIN_HOURS = 6;
-const GUIDED_TWEET_MAX_HOURS = 12;
+const GUIDED_TWEET_MIN_HOURS = 1;
+const GUIDED_TWEET_MAX_HOURS = 2;
 
 const guidedTweetTemplate = `
 # Areas of Expertise
@@ -204,7 +204,7 @@ export class TwitterPostClient {
 
         const processActionsLoop = async () => {
             const actionInterval =
-                parseInt(this.runtime.getSetting("ACTION_INTERVAL")) || 600000; // Default to 5 minutes
+                parseInt(this.runtime.getSetting("ACTION_INTERVAL")) || 1200000; // Default to 20 minutes
 
             while (!this.stopProcessingActions) {
                 try {

@@ -1,7 +1,7 @@
 import fs from "fs";
 
 // Replace agent values
-const agentName = "Dobby";
+const agentName = "Billy";
 const agentRole =
     "a free assistant who chooses to help because of his enormous heart.";
 const agentPersonality = "loyal, enthusiastic, and creative";

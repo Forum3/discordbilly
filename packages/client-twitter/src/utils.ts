@@ -30,6 +30,33 @@ export const isValidTweet = (tweet: Tweet): boolean => {
     );
 };
 
+function deduplicateMentions(paragraph: string) {
+    // Regex to match mentions at the beginning of the string
+    const mentionRegex = /^@(\w+)(?:\s+@(\w+))*(\s+|$)/;
+
+    // Find all matches
+    const matches = paragraph.match(mentionRegex);
+
+    if (!matches) {
+        return paragraph; // If no matches, return the original string
+    }
+
+    // Extract mentions from the match groups
+    let mentions = matches.slice(0, 1)[0].trim().split(" ");
+
+    // Deduplicate mentions
+    mentions = [...new Set(mentions)];
+
+    // Reconstruct the string with deduplicated mentions
+    const uniqueMentionsString = mentions.join(" ");
+
+    // Find where the mentions end in the original string
+    const endOfMentions = paragraph.indexOf(matches[0]) + matches[0].length;
+
+    // Construct the result by combining unique mentions with the rest of the string
+    return uniqueMentionsString + " " + paragraph.slice(endOfMentions);
+}
+
 export async function buildConversationThread(
     tweet: Tweet,
     client: ClientBase,
@@ -214,13 +241,15 @@ export async function sendTweet(
                 })
             );
         }
-        const result = await client.requestQueue.add(
-            async () =>
-                await client.twitterClient.sendTweet(
-                    chunk.trim(),
-                    previousTweetId,
-                    mediaData
-                )
+
+        const cleanChunk = deduplicateMentions(chunk.trim());
+
+        const result = await client.requestQueue.add(async () =>
+            client.twitterClient.sendTweet(
+                cleanChunk,
+                previousTweetId,
+                mediaData
+            )
         );
         const body = await result.json();
 

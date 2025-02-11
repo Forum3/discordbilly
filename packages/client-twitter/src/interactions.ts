@@ -42,13 +42,16 @@ Recent interactions between {{agentName}} and other users:
 # Task: Generate a post/reply in the voice, ALWAYS on topic, style and perspective of {{agentName}} (@{{twitterUserName}}) while using the thread of tweets as additional context:
 Current Post:
 {{currentPost}}
+Here is the descriptions of images in the Current post.
+{{imageDescriptions}}
 
 Thread of Tweets You Are Replying To:
 {{formattedConversation}}
 
-{{actions}}
-# Task: Generate a post in the voice, style and perspective of {{agentName}} (@{{twitterUserName}}). You MUST include an action if the current post text includes a prompt that is similar to one of the available actions mentioned here:
+# INSTRUCTIONS: Generate a post in the voice, style and perspective of {{agentName}} (@{{twitterUserName}}). You MUST include an action if the current post text includes a prompt that is similar to one of the available actions mentioned here:
 {{actionNames}}
+{{actions}}
+
 Here is the current post text again. Remember to include an action if the current post text includes a prompt that asks for one of the available actions mentioned above (does not need to be exact)
 {{currentPost}}
 ` + messageCompletionFooter;
@@ -58,7 +61,9 @@ export const twitterShouldRespondTemplate = (targetUsersStr: string) =>
 
 Response options are RESPOND, IGNORE and STOP.
 
-PRIORITY RULE: ALWAYS RESPOND to these users regardless of topic or message content: ${targetUsersStr}. Topic relevance should be ignored for these users. NEVER use hastags in your response.
+PRIORITY RULES:
+1. ALWAYS RESPOND when directly mentioned (@{{twitterUserName}})
+2. ALWAYS RESPOND to these users regardless of topic or message content: ${targetUsersStr}. NEVER use hastags in your response.
 
 For other users:
 - {{agentName}} should RESPOND to messages directed at them
@@ -71,18 +76,17 @@ For other users:
 - {{agentName}} should STOP if conversation is concluded
 - {{agentName}} is in a room with other users and wants to be conversational, but not annoying.
 
+IMPORTANT:
+- For users not in the priority list, {{agentName}} (@{{twitterUserName}}) should err on the side of IGNORE rather than RESPOND if in doubt.
+- - {{agentName}} (aka @{{twitterUserName}}) is particularly sensitive about being annoying, so if there is any doubt, it is better to IGNORE than to RESPOND.
+
+Recent Posts:
 {{recentPosts}}
 
-IMPORTANT: For users not in the priority list, {{agentName}} (@{{twitterUserName}}) should err on the side of IGNORE rather than RESPOND if in doubt.
-
-{{recentPosts}}
-
-IMPORTANT: {{agentName}} (aka @{{twitterUserName}}) is particularly sensitive about being annoying, so if there is any doubt, it is better to IGNORE than to RESPOND.
-
+Current Post:
 {{currentPost}}
 
 Thread of Tweets You Are Replying To:
-
 {{formattedConversation}}
 
 # INSTRUCTIONS: Respond with [RESPOND] if {{agentName}} should respond, or [IGNORE] if {{agentName}} should not respond to the last message and [STOP] if {{agentName}} should stop participating in the conversation.
@@ -92,9 +96,9 @@ export class TwitterInteractionClient {
     client: ClientBase;
     runtime: IAgentRuntime;
     private targetUserCooldowns: Map<string, number> = new Map();
-    private COOLDOWN_HOURS = 12;
+    private COOLDOWN_HOURS = 1;
     private taggedUserCooldowns: Map<string, number> = new Map();
-    private TAG_COOLDOWN_HOURS = 12;
+    private TAG_COOLDOWN_HOURS = 2;
     private userInteractionCooldowns: Map<string, number> = new Map();
     private INTERACTION_COOLDOWN_HOURS = 1;
 
@@ -122,8 +126,8 @@ export class TwitterInteractionClient {
 
     async handleTwitterInteractions() {
         elizaLogger.log("Checking Twitter interactions");
+
         // Read from environment variable, fallback to default list if not set
-        const targetUsersStr = this.runtime.getSetting("TWITTER_TARGET_USERS");
 
         const twitterUsername = this.client.profile.username;
         try {
@@ -131,7 +135,7 @@ export class TwitterInteractionClient {
             const mentionCandidates = (
                 await this.client.fetchSearchTweets(
                     `@${twitterUsername}`,
-                    3,
+                    20,
                     SearchMode.Latest
                 )
             ).tweets;
@@ -142,11 +146,9 @@ export class TwitterInteractionClient {
             );
             let uniqueTweetCandidates = [...mentionCandidates];
             // Only process target users if configured
-            if (targetUsersStr && targetUsersStr.trim()) {
-                const TARGET_USERS = targetUsersStr
-                    .split(",")
-                    .map((u) => u.trim())
-                    .filter((u) => u.length > 0); // Filter out empty strings after split
+            if (this.client.twitterConfig.TWITTER_TARGET_USERS.length) {
+                const TARGET_USERS =
+                    this.client.twitterConfig.TWITTER_TARGET_USERS;
 
                 elizaLogger.log("Processing target users:", TARGET_USERS);
 
@@ -172,7 +174,7 @@ export class TwitterInteractionClient {
                             const userTweets = (
                                 await this.client.twitterClient.fetchSearchTweets(
                                     `from:${username}`,
-                                    3,
+                                    1,
                                     SearchMode.Latest
                                 )
                             ).tweets;
@@ -255,7 +257,9 @@ export class TwitterInteractionClient {
 
             // for each tweet candidate, handle the tweet
             for (const tweet of uniqueTweetCandidates) {
-                if (!(await this.canInteractWithUser(tweet.userId))) {
+                if (
+                    !(await this.canInteractWithUser(tweet.userId, tweet.text))
+                ) {
                     elizaLogger.log(
                         `Skipping tweet from user in cooldown: ${tweet.userId}`
                     );
@@ -330,7 +334,10 @@ export class TwitterInteractionClient {
 
             elizaLogger.log("Finished checking Twitter interactions");
         } catch (error) {
-            elizaLogger.error("Error handling Twitter interactions:", error);
+            elizaLogger.error(
+                "Error handling Twitter interactions:",
+                error instanceof Error ? error.message : String(error)
+            );
         }
     }
 
@@ -418,17 +425,18 @@ export class TwitterInteractionClient {
         }
 
         // 1. Get the raw target users string from settings
-        const targetUsersStr = this.runtime.getSetting("TWITTER_TARGET_USERS");
+        const validTargetUsersStr =
+            this.client.twitterConfig.TWITTER_TARGET_USERS.join(",");
 
         // 2. Process the string to get valid usernames
-        const validTargetUsersStr =
-            targetUsersStr && targetUsersStr.trim()
-                ? targetUsersStr
-                      .split(",") // Split by commas: "user1,user2" -> ["user1", "user2"]
-                      .map((u) => u.trim()) // Remove whitespace: [" user1 ", "user2 "] -> ["user1", "user2"]
-                      .filter((u) => u.length > 0)
-                      .join(",")
-                : "";
+        // const validTargetUsersStr =
+        //     targetUsersStr && targetUsersStr.trim()
+        //         ? targetUsersStr
+        //               .split(",") // Split by commas: "user1,user2" -> ["user1", "user2"]
+        //               .map((u) => u.trim()) // Remove whitespace: [" user1 ", "user2 "] -> ["user1", "user2"]
+        //               .filter((u) => u.length > 0)
+        //               .join(",")
+        //         : "";
 
         const shouldRespondContext = composeContext({
             state,
@@ -468,14 +476,26 @@ export class TwitterInteractionClient {
             modelClass: ModelClass.LARGE,
         });
 
-        const removeQuotes = (str: string) =>
-            str.replace(/^['"](.*)['"]$/, "$1");
+        const cleanResponse = (text: string): string => {
+            // Remove quotes
+            let cleaned = text.replace(/^['"](.*)['"]$/, "$1");
 
-        const stringId = stringToUuid(tweet.id + "-" + this.runtime.agentId);
+            // If response is JSON-like, extract the text field
+            try {
+                const parsed = JSON.parse(cleaned);
+                if (parsed.text) {
+                    cleaned = parsed.text;
+                }
+                // eslint-disable-next-line @typescript-eslint/no-unused-vars
+            } catch (e) {
+                // Not JSON, use as-is
+            }
 
-        response.inReplyTo = stringId;
+            return cleaned.trim();
+        };
 
-        response.text = removeQuotes(response.text);
+        // Then update the response cleaning:
+        response.text = cleanResponse(response.text);
 
         if (response.text) {
             try {
@@ -485,6 +505,11 @@ export class TwitterInteractionClient {
                 response.text = processedText;
 
                 const callback: HandlerCallback = async (response: Content) => {
+                    if (!response.text) {
+                        elizaLogger.error("No response text to tweet");
+                        return [];
+                    }
+
                     const memories = await sendTweet(
                         this.client,
                         response,
@@ -734,7 +759,14 @@ export class TwitterInteractionClient {
         return text;
     }
 
-    private async canInteractWithUser(userId: string): Promise<boolean> {
+    private async canInteractWithUser(
+        userId: string,
+        tweetText: string
+    ): Promise<boolean> {
+        // Always allow interactions with mentions
+        if (tweetText.includes(`@${this.client.profile.username}`)) {
+            return true;
+        }
         const now = Date.now();
         const lastInteraction = this.userInteractionCooldowns.get(userId) || 0;
         const hoursSinceLastInteraction =

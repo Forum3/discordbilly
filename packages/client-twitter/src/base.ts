@@ -16,6 +16,7 @@ import {
     Tweet,
 } from "agent-twitter-client";
 import { EventEmitter } from "events";
+import { TwitterConfig } from "./environment.ts";
 
 export function extractAnswer(text: string): string {
     const startIndex = text.indexOf("Answer: ") + 8;
@@ -84,6 +85,7 @@ class RequestQueue {
 export class ClientBase extends EventEmitter {
     static _twitterClients: { [accountIdentifier: string]: Scraper } = {};
     twitterClient: Scraper;
+    twitterConfig: TwitterConfig;
     runtime: IAgentRuntime;
     directions: string;
     lastCheckedTweetId: bigint | null = null;
@@ -514,7 +516,7 @@ export class ClientBase extends EventEmitter {
         // Get the most recent 20 mentions and interactions
         const mentionsAndInteractions = await this.fetchSearchTweets(
             `@${username}`,
-            3,
+            20,
             SearchMode.Latest
         );
 
