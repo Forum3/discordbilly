@@ -117,8 +117,8 @@ export class TwitterInteractionClient {
             setTimeout(
                 handleTwitterInteractionsLoop,
                 Number(
-                    this.runtime.getSetting("TWITTER_POLL_INTERVAL") || 1200
-                ) * 1000 // Default to 2 minutes
+                    this.runtime.getSetting("TWITTER_POLL_INTERVAL") || 3000
+                ) * 1000 // Default to 3000 seconds
             );
         };
         handleTwitterInteractionsLoop();
@@ -136,7 +136,7 @@ export class TwitterInteractionClient {
             const mentionCandidates = (
                 await this.client.fetchSearchTweets(
                     `@${twitterUsername}`,
-                    20,
+                    3,
                     SearchMode.Latest
                 )
             ).tweets;

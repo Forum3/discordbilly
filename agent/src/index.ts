@@ -932,6 +932,15 @@ async function startAgent(
             { skipEmbeddings: true }
         );
 
+        // Add this before initializing clients
+        await runtime.ensureRoomExists(runtime.agentId);
+        await runtime.ensureUserExists(
+            runtime.agentId,
+            character.name,
+            character.name
+        );
+        await runtime.ensureParticipantExists(runtime.agentId, runtime.agentId);
+
         //Implenting nbagames too
         //runtime.setTableName("nbagames");
 

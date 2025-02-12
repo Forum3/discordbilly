@@ -41,6 +41,7 @@ const twitterPostTemplate = `
 {{characterPostExamples}}
 
 {{postDirections}}
+# IMPORTANT: Return the tweet in JSON format like this: {"text": "your tweet here"};
 
 # Task: Generate a post in the voice and style and perspective of {{agentName}} @{{twitterUserName}}.
 Write a post that is {{adjective}} about {{topic}} (without mentioning {{topic}} directly), from the perspective of {{agentName}}. Do not add commentary or acknowledge this request, just write the post.
@@ -61,9 +62,9 @@ Guidelines:
 
 Actions (respond only with tags):
 [LIKE] - Resonates with interests (9/10)
-[RETWEET] - Perfect character alignment (9/10)
-[QUOTE] - Can add unique value (8/10)
-[REPLY] - Memetic opportunity (9.5/10)
+[RETWEET] - Perfect character alignment (6/10)
+[QUOTE] - Can add unique value (7/10)
+[REPLY] - Memetic opportunity (8/10)
 
 Tweet:
 {{currentTweet}}
@@ -71,8 +72,8 @@ Tweet:
 # Respond with qualifying action tags only.` + postActionResponseFooter;
 
 const MAX_TWEET_LENGTH = 240;
-const GUIDED_TWEET_MIN_HOURS = 1;
-const GUIDED_TWEET_MAX_HOURS = 2;
+const GUIDED_TWEET_MIN_HOURS = 60;
+const GUIDED_TWEET_MAX_HOURS = 180;
 
 const guidedTweetTemplate = `
 # Areas of Expertise
@@ -131,7 +132,7 @@ function truncateToCompleteSentence(
     // Fallback: Hard truncate and add ellipsis
     return text.slice(0, maxTweetLength - 3).trim() + "...";
 }
-const ACTION_COOLDOWN = 7 * 60 * 1000; // 7 minutes in milliseconds
+const ACTION_COOLDOWN = 30 * 60 * 1000; // 7 minutes in milliseconds
 export class TwitterPostClient {
     client: ClientBase;
     runtime: IAgentRuntime;
@@ -140,7 +141,7 @@ export class TwitterPostClient {
     private lastProcessTime: number = 0;
     private stopProcessingActions: boolean = false;
     private lastActionTime: number = Date.now();
-    private readonly ACTION_COOLDOWN = 7 * 60 * 1000; // 7 minutes in milliseconds
+    private readonly ACTION_COOLDOWN = 30 * 60 * 1000; // 7 minutes in milliseconds
 
     async start(
         postImmediately: boolean = false,
@@ -183,7 +184,7 @@ export class TwitterPostClient {
 
             const lastGuidedPostTimestamp = lastGuidedPost?.timestamp ?? 0;
             const minMinutes = GUIDED_TWEET_MIN_HOURS * 60;
-            const maxMinutes = GUIDED_TWEET_MAX_HOURS * 60;
+            const maxMinutes = GUIDED_TWEET_MAX_HOURS * 120;
             const randomMinutes =
                 Math.floor(Math.random() * (maxMinutes - minMinutes + 1)) +
                 minMinutes;
@@ -345,14 +346,29 @@ export class TwitterPostClient {
             }
 
             if (!cleanedContent) {
-                elizaLogger.error(
-                    "Failed to extract valid content from response:",
-                    {
-                        rawResponse: newTweetContent,
-                        attempted: "JSON parsing",
+                try {
+                    // Validate the processed text isn't JSON
+                    try {
+                        JSON.parse(newTweetContent);
+                        elizaLogger.error(
+                            "Response is still JSON after processing",
+                            newTweetContent
+                        );
+                        return;
+                        // eslint-disable-next-line @typescript-eslint/no-unused-vars
+                    } catch (e) {
+                        // Not JSON, safe to proceed
                     }
-                );
-                return;
+
+                    const responseInfo = `Responding to tweet with: ${newTweetContent}`;
+                    elizaLogger.log(responseInfo);
+
+                    // Rest of your tweet posting logic...
+                } catch (error) {
+                    elizaLogger.error(
+                        `Error processing response text: ${error}`
+                    );
+                }
             }
 
             // Use the helper function to truncate to complete sentence
@@ -729,7 +745,7 @@ export class TwitterPostClient {
                 "twitter"
             );
 
-            const homeTimeline = await this.client.fetchTimelineForActions(15);
+            const homeTimeline = await this.client.fetchTimelineForActions(5);
             const results = [];
 
             for (const tweet of homeTimeline) {
@@ -1274,5 +1290,25 @@ export class TwitterPostClient {
         } finally {
             this.releaseActionLock();
         }
+    }
+
+    private cleanResponseText(text: string): string {
+        // First check if it's valid JSON
+        try {
+            const jsonParsed = JSON.parse(text);
+            if (typeof jsonParsed === "object") {
+                // If it's JSON, we probably want the 'text' or 'response' field
+                return jsonParsed.text || jsonParsed.response || text;
+            }
+            // eslint-disable-next-line @typescript-eslint/no-unused-vars
+        } catch (e) {
+            // Not JSON, continue with normal cleaning
+        }
+
+        // Your existing cleaning logic
+        return text
+            .replace(/^['"](.*)['"]$/, "$1") // Remove surrounding quotes
+            .replace(/\\n/g, "\n") // Handle newlines
+            .trim();
     }
 }

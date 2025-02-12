@@ -513,10 +513,10 @@ export class ClientBase extends EventEmitter {
         const timeline = await this.fetchHomeTimeline(cachedTimeline ? 10 : 50);
         const username = this.runtime.getSetting("TWITTER_USERNAME");
 
-        // Get the most recent 20 mentions and interactions
+        // Get the most recent 5 mentions and interactions
         const mentionsAndInteractions = await this.fetchSearchTweets(
             `@${username}`,
-            20,
+            2,
             SearchMode.Latest
         );
 
