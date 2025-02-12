@@ -625,7 +625,8 @@ export async function createAgent(
     character: Character,
     db: IDatabaseAdapter,
     cache: ICacheManager,
-    token: string
+    token: string,
+    options: { skipEmbeddings: boolean }
 ): Promise<AgentRuntime> {
     elizaLogger.log(`Creating runtime for character ${character.name}`);
 
@@ -927,7 +928,8 @@ async function startAgent(
             character,
             db,
             cache,
-            token
+            token,
+            { skipEmbeddings: true }
         );
 
         //Implenting nbagames too

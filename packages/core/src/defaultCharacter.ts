@@ -1139,5 +1139,8 @@ export const defaultCharacter: Character = {
     ],
 
     plugins: [],
+    settings: {
+        useEmbeddings: false,
+    },
     ragKnowledge: [],
 };
