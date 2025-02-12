@@ -304,6 +304,9 @@ importers:
       '@elizaos/plugin-open-weather':
         specifier: workspace:*
         version: link:../packages/plugin-open-weather
+      '@elizaos/plugin-perplexity-search':
+        specifier: workspace:*
+        version: link:../packages/plugin-perplexity-search
       '@elizaos/plugin-primus':
         specifier: workspace:*
         version: link:../packages/plugin-primus
