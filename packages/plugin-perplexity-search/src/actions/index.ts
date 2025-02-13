@@ -110,7 +110,7 @@ const perplexitySearch: Action = {
                         `,
                 },
             ],
-            model: "gpt-4o",
+            model: "sonar-pro",
             temperature: 0.1,
         });
 
@@ -147,13 +147,13 @@ const perplexitySearch: Action = {
             {
                 user: "{{user1}}",
                 content: {
-                    text: "Find the latest news about SpaceX launches.",
+                    text: "Who won the sports game today?",
                 },
             },
             {
                 user: "{{agentName}}",
                 content: {
-                    text: "Here is the latest news about SpaceX launches:",
+                    text: "Let me take a look...",
                     action: "WEB_SEARCH",
                 },
             },
@@ -162,13 +162,13 @@ const perplexitySearch: Action = {
             {
                 user: "{{user1}}",
                 content: {
-                    text: "Can you find details about the iPhone 16 release?",
+                    text: "Who were the star players in todays sports games?",
                 },
             },
             {
                 user: "{{agentName}}",
                 content: {
-                    text: "Here are the details I found about the iPhone 16 release:",
+                    text: "These are the players that absolutely crushed it today:",
                     action: "WEB_SEARCH",
                 },
             },
@@ -191,12 +191,12 @@ const perplexitySearch: Action = {
         [
             {
                 user: "{{user1}}",
-                content: { text: "Check the latest stock price of Tesla." },
+                content: { text: "Check the latest odds of the NBA finals." },
             },
             {
                 user: "{{agentName}}",
                 content: {
-                    text: "Here is the latest stock price of Tesla I found:",
+                    text: "These are the latest odds for the NBA finals:",
                     action: "WEB_SEARCH",
                 },
             },

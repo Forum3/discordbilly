@@ -10,7 +10,7 @@ export type UUID = `${string}-${string}-${string}-${string}-${string}`;
  */
 export interface Content {
     /** The main text content */
-    text: string;
+    text?: string;
 
     /** Optional action associated with the message */
     action?: string;

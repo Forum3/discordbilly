@@ -19,7 +19,7 @@ export const generatePerplexitySearch = async (
     try {
         const completion = (await openai.chat.completions.create({
             messages: [{ role: "user", content: query }],
-            model: "llama-3.1-sonar-huge-128k-online",
+            model: "sonar-pro",
             temperature: 0.7,
         })) as unknown as PerplexityCompletion;
 

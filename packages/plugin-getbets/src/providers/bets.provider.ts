@@ -30,6 +30,20 @@ export const betProvider: Provider = {
                 "prediction",
                 "placed",
                 "today",
+                "yesterday",
+                "win",
+                "lost",
+                "profit",
+                "performance",
+                "record",
+                "history",
+                "results",
+                "how were",
+                "how did",
+                "do",
+                "perform",
+                "yesterday's",
+                "yesterdays",
             ].some((word) => text.includes(word));
 
             if (!hasBettingIntent) {

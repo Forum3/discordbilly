@@ -3,11 +3,10 @@ import {
     composeContext,
     generateText,
     getEmbeddingZeroVector,
+    parseBooleanFromText,
     IAgentRuntime,
     ModelClass,
     stringToUuid,
-    parseBooleanFromText,
-    State,
 } from "@elizaos/core";
 import { elizaLogger } from "@elizaos/core";
 import { ClientBase } from "./base.ts";
@@ -16,6 +15,10 @@ import { generateTweetActions } from "@elizaos/core";
 import { IImageDescriptionService, ServiceType } from "@elizaos/core";
 import { buildConversationThread } from "./utils.ts";
 import { twitterMessageHandlerTemplate } from "./interactions.ts";
+import { State } from "@elizaos/core";
+import OpenAI from "openai";
+
+//import { TWITTER_INTERVALS } from "./constants.ts";
 // import postgres from "postgres";
 
 // // eslint-disable-next-line @typescript-eslint/no-unused-vars
@@ -26,6 +29,10 @@ import { twitterMessageHandlerTemplate } from "./interactions.ts";
 //         ssl: "require",
 //     }
 // );
+
+interface PerplexityCompletion extends OpenAI.Chat.ChatCompletion {
+    citations: string[];
+}
 
 const twitterPostTemplate = `
 # Areas of Expertise
@@ -41,7 +48,6 @@ const twitterPostTemplate = `
 {{characterPostExamples}}
 
 {{postDirections}}
-# IMPORTANT: Return the tweet in JSON format like this: {"text": "your tweet here"};
 
 # Task: Generate a post in the voice and style and perspective of {{agentName}} @{{twitterUserName}}.
 Write a post that is {{adjective}} about {{topic}} (without mentioning {{topic}} directly), from the perspective of {{agentName}}. Do not add commentary or acknowledge this request, just write the post.
@@ -55,26 +61,28 @@ export const twitterActionTemplate =
 {{postDirections}}
 
 Guidelines:
+- ONLY engage with content that DIRECTLY relates to character's core interests
 - Direct mentions are priority IF they are on-topic
-- Only respond to topical tweets
-- Highly selective engagement
-- Skip: low-effort content, off-topic, repetitive
+- Skip ALL content that is:
+  - Off-topic or tangentially related
+  - From high-profile accounts unless explicitly relevant
+  - Generic/viral content without specific relevance
+  - Political/controversial unless central to character
+  - Promotional/marketing unless directly relevant
 
 Actions (respond only with tags):
-[LIKE] - Resonates with interests (9/10)
-[RETWEET] - Perfect character alignment (6/10)
-[QUOTE] - Can add unique value (7/10)
-[REPLY] - Memetic opportunity (8/10)
+[LIKE] - Perfect topic match AND aligns with character (9.8/10)
+[RETWEET] - Exceptional content that embodies character's expertise (9.5/10)
+[QUOTE] - Can add substantial domain expertise (9.5/10)
+[REPLY] - Can contribute meaningful, expert-level insight (6/10)
 
 Tweet:
 {{currentTweet}}
 
-# Respond with qualifying action tags only.` + postActionResponseFooter;
+# Respond with qualifying action tags only. Default to NO action unless extremely confident of relevance.` +
+    postActionResponseFooter;
 
 const MAX_TWEET_LENGTH = 240;
-const GUIDED_TWEET_MIN_HOURS = 60;
-const GUIDED_TWEET_MAX_HOURS = 180;
-
 const guidedTweetTemplate = `
 # Areas of Expertise
 {{knowledge}}
@@ -132,16 +140,87 @@ function truncateToCompleteSentence(
     // Fallback: Hard truncate and add ellipsis
     return text.slice(0, maxTweetLength - 3).trim() + "...";
 }
-const ACTION_COOLDOWN = 30 * 60 * 1000; // 7 minutes in milliseconds
+
+export const generatePerplexitySearch = async (
+    query: string,
+    runtime: IAgentRuntime
+): Promise<{ text: string; citations: string[] }> => {
+    const apiKey = runtime.getSetting("PERPLEXITY_API_KEY");
+
+    const openai = new OpenAI({
+        apiKey: apiKey,
+        baseURL: "https://api.perplexity.ai",
+    });
+
+    try {
+        const completion = (await openai.chat.completions.create({
+            messages: [{ role: "user", content: query }],
+            model: "sonar-pro",
+            temperature: 0.5,
+        })) as unknown as PerplexityCompletion;
+
+        const answer = completion.choices[0]?.message?.content || "";
+        const citations = completion.citations || [];
+
+        return {
+            text: answer,
+            citations: citations,
+        };
+    } catch (error) {
+        elizaLogger.error("Error:", error);
+        throw error;
+    }
+};
 export class TwitterPostClient {
     client: ClientBase;
     runtime: IAgentRuntime;
     twitterUsername: string;
+    private isDryRun: boolean;
     private isProcessing: boolean = false;
     private lastProcessTime: number = 0;
     private stopProcessingActions: boolean = false;
-    private lastActionTime: number = Date.now();
-    private readonly ACTION_COOLDOWN = 30 * 60 * 1000; // 7 minutes in milliseconds
+    private lastActionType: "post" | "retweet" | "quote" | null = null;
+    private lastActionTime: number = 0;
+    private readonly ACTION_INTERVAL = 15 * 60 * 1000; // 15 minutes in milliseconds
+
+    constructor(client: ClientBase, runtime: IAgentRuntime) {
+        this.client = client;
+        this.runtime = runtime;
+        this.twitterUsername = this.runtime.getSetting("TWITTER_USERNAME");
+        this.isDryRun = false;
+
+        // Log configuration on initialization
+        elizaLogger.log("Twitter Client Configuration:");
+        elizaLogger.log(`- Username: ${this.twitterUsername}`);
+        elizaLogger.log(
+            `- Dry Run Mode: ${this.isDryRun ? "enabled" : "disabled"}`
+        );
+        elizaLogger.log(
+            `- Post Interval: ${this.runtime.getSetting("POST_INTERVAL_MIN")}-${this.runtime.getSetting("POST_INTERVAL_MAX")} minutes`
+        );
+        elizaLogger.log(
+            `- Action Processing: ${this.runtime.getSetting("ENABLE_ACTION_PROCESSING") ? "enabled" : "disabled"}`
+        );
+        elizaLogger.log(
+            `- Action Interval: ${this.runtime.getSetting("ACTION_INTERVAL")} minutes`
+        );
+        elizaLogger.log(
+            `- Post Immediately: ${this.runtime.getSetting("POST_IMMEDIATELY") ? "disabled" : "enabled"}`
+        );
+        elizaLogger.log(
+            `- Search Enabled: ${this.runtime.getSetting("TWITTER_SEARCH_ENABLE") ? "disabled" : "enabled"}`
+        );
+
+        const targetUsers = this.runtime.getSetting("TWITTER_TARGET_USERS");
+        if (targetUsers) {
+            elizaLogger.log(`- Target Users: ${targetUsers}`);
+        }
+        if (this.isDryRun) {
+            elizaLogger.log(
+                "Twitter client initialized in dry run mode - no actual tweets should be posted"
+            );
+        }
+    }
 
     async start(
         postImmediately: boolean = false,
@@ -157,10 +236,13 @@ export class TwitterPostClient {
             }>("twitter/" + this.twitterUsername + "/lastPost");
 
             const lastPostTimestamp = lastPost?.timestamp ?? 0;
-            const minMinutes =
-                parseInt(this.runtime.getSetting("POST_INTERVAL_MIN")) || 90;
-            const maxMinutes =
-                parseInt(this.runtime.getSetting("POST_INTERVAL_MAX")) || 180;
+            const minMinutes = Number(
+                this.runtime.getSetting("POST_INTERVAL_MIN")
+            );
+            const maxMinutes = Number(
+                this.runtime.getSetting("POST_INTERVAL_MAX")
+            );
+
             const randomMinutes =
                 Math.floor(Math.random() * (maxMinutes - minMinutes + 1)) +
                 minMinutes;
@@ -174,7 +256,7 @@ export class TwitterPostClient {
                 generateNewTweetLoop(); // Set up next iteration
             }, delay);
 
-            elizaLogger.log(`Next tweet scheduled in ${randomMinutes} minutes`);
+            //elizaLogger.log(`Next tweet scheduled in ${randomMinutes} minutes`);
         };
 
         const generateGuidedTweetLoop = async () => {
@@ -183,12 +265,7 @@ export class TwitterPostClient {
             }>("twitter/" + this.twitterUsername + "/lastGuidedPost");
 
             const lastGuidedPostTimestamp = lastGuidedPost?.timestamp ?? 0;
-            const minMinutes = GUIDED_TWEET_MIN_HOURS * 60;
-            const maxMinutes = GUIDED_TWEET_MAX_HOURS * 120;
-            const randomMinutes =
-                Math.floor(Math.random() * (maxMinutes - minMinutes + 1)) +
-                minMinutes;
-            const delay = randomMinutes * 60 * 1000;
+            const delay = 20 * 60 * 1000; // 20 minutes
 
             if (Date.now() > lastGuidedPostTimestamp + delay) {
                 await this.generateGuidedTweet();
@@ -198,14 +275,14 @@ export class TwitterPostClient {
                 generateGuidedTweetLoop(); // Set up next iteration
             }, delay);
 
-            elizaLogger.log(
-                `Next guided tweet scheduled in ${Math.round((randomMinutes / 60) * 10) / 10} hours (${randomMinutes} minutes)`
-            );
+            // elizaLogger.log(
+            //     `Next guided tweet scheduled in (${delay} minutes)`
+            // );
         };
 
         const processActionsLoop = async () => {
             const actionInterval =
-                parseInt(this.runtime.getSetting("ACTION_INTERVAL")) || 1200000; // Default to 20 minutes
+                parseInt(this.runtime.getSetting("ACTION_INTERVAL")) || 15; // Default to 20 minutes
 
             while (!this.stopProcessingActions) {
                 try {
@@ -213,11 +290,12 @@ export class TwitterPostClient {
                     if (results) {
                         elizaLogger.log(`Processed ${results.length} tweets`);
                         elizaLogger.log(
-                            `Next action processing scheduled in ${actionInterval / 1000} seconds`
+                            `Next action processing scheduled in ${actionInterval} minutes`
                         );
                         // Wait for the full interval before next processing
-                        await new Promise((resolve) =>
-                            setTimeout(resolve, actionInterval)
+                        await new Promise(
+                            (resolve) =>
+                                setTimeout(resolve, actionInterval * 60 * 1000) // now in minutes
                         );
                     }
                 } catch (error) {
@@ -267,15 +345,10 @@ export class TwitterPostClient {
         }
     }
 
-    constructor(client: ClientBase, runtime: IAgentRuntime) {
-        this.client = client;
-        this.runtime = runtime;
-        this.twitterUsername = runtime.getSetting("TWITTER_USERNAME");
-    }
-
     private async generateNewTweet() {
         elizaLogger.log("Generating new tweet");
-        if (await this.canPerformAction()) {
+        if (!(await this.canPerformAction("post"))) {
+            elizaLogger.log("Skipping post due to recent action");
             return;
         }
 
@@ -339,9 +412,10 @@ export class TwitterPostClient {
                 error.linted = true; // make linter happy since catch needs a variable
                 // If not JSON, clean the raw content
                 cleanedContent = newTweetContent
-                    .replace(/```json\s*/g, "") // Remove ```json
-                    .replace(/```\s*/g, "") // Remove any remaining ```
-                    .replaceAll(/\\n/g, "\n")
+                    .replace(/^\s*{?\s*"text":\s*"|"\s*}?\s*$/g, "") // Remove JSON-like wrapper
+                    .replace(/^['"](.*)['"]$/g, "$1") // Remove quotes
+                    .replace(/\\"/g, '"') // Unescape quotes
+                    .replace(/\\n/g, "\n\n") // Unescape newlines, ensures double spaces
                     .trim();
             }
 
@@ -384,6 +458,16 @@ export class TwitterPostClient {
 
             // Final cleaning
             cleanedContent = removeQuotes(fixNewLines(content));
+
+            // Verify the content before posting
+            // const isVerified = await this.verifyResponse(
+            //     cleanedContent,
+            //     state.toString()
+            // );
+            // if (!isVerified) {
+            //     elizaLogger.error("Tweet content failed verification check");
+            //     return;
+            // }
 
             if (this.runtime.getSetting("TWITTER_DRY_RUN") === "true") {
                 elizaLogger.info(
@@ -471,7 +555,7 @@ export class TwitterPostClient {
 
     private async generateGuidedTweet() {
         elizaLogger.log("Generating guided tweet");
-        if (!(await this.canPerformAction())) {
+        if (!(await this.canPerformAction("post"))) {
             return;
         }
 
@@ -567,6 +651,16 @@ export class TwitterPostClient {
 
             cleanedContent = removeQuotes(fixNewLines(content));
 
+            // Verify the content before posting
+            const isVerified = await this.verifyResponse(
+                cleanedContent,
+                state.toString()
+            );
+            if (!isVerified) {
+                elizaLogger.error("Tweet content failed verification check");
+                return;
+            }
+
             if (this.runtime.getSetting("TWITTER_DRY_RUN") === "true") {
                 elizaLogger.info(
                     `Dry run: would have posted guided tweet: ${cleanedContent}`
@@ -661,6 +755,7 @@ export class TwitterPostClient {
         options?: {
             template?: string;
             context?: string;
+            forceTextResponse?: boolean;
         }
     ): Promise<string> {
         const context = composeContext({
@@ -728,7 +823,7 @@ export class TwitterPostClient {
     }
 
     private async processTweetActions() {
-        if (!(await this.canPerformAction())) {
+        if (!(await this.canPerformAction("post"))) {
             return null;
         }
 
@@ -818,6 +913,12 @@ export class TwitterPostClient {
 
                     if (actionResponse.retweet) {
                         try {
+                            if (!(await this.canPerformAction("retweet"))) {
+                                elizaLogger.log(
+                                    "Skipping retweet due to recent action"
+                                );
+                                return;
+                            }
                             await this.client.twitterClient.retweet(tweet.id);
                             executedActions.push("retweet");
                             elizaLogger.log(`Retweeted tweet ${tweet.id}`);
@@ -953,9 +1054,13 @@ export class TwitterPostClient {
                                             : this.runtime.character.templates
                                                   ?.twitterMessageHandlerTemplate ||
                                               twitterMessageHandlerTemplate,
+                                    forceTextResponse: true,
                                 });
 
-                            if (!quoteContent) {
+                            // Force clean the response to ensure no JSON
+                            const cleanedQuote =
+                                this.cleanResponseText(quoteContent);
+                            if (!cleanedQuote) {
                                 elizaLogger.error(
                                     "Failed to generate valid quote tweet content"
                                 );
@@ -964,14 +1069,14 @@ export class TwitterPostClient {
 
                             elizaLogger.log(
                                 "Generated quote tweet content:",
-                                quoteContent
+                                cleanedQuote
                             );
 
-                            // Send the tweet through request queue
+                            // Use cleaned content for the quote tweet
                             const result = await this.client.requestQueue.add(
                                 async () =>
                                     await this.client.twitterClient.sendQuoteTweet(
-                                        quoteContent,
+                                        cleanedQuote,
                                         tweet.id
                                     )
                             );
@@ -989,7 +1094,7 @@ export class TwitterPostClient {
                                 // Cache generation context for debugging
                                 await this.runtime.cacheManager.set(
                                     `twitter/quote_generation_${tweet.id}.txt`,
-                                    `Context:\n${enrichedState}\n\nGenerated Quote:\n${quoteContent}`
+                                    `Context:\n${enrichedState}\n\nGenerated Quote:\n${cleanedQuote}`
                                 );
                             } else {
                                 elizaLogger.error(
@@ -1184,7 +1289,23 @@ export class TwitterPostClient {
                 return;
             }
 
-            elizaLogger.debug("Final reply text to be sent:", replyText);
+            // Clean up any JSON-like formatting
+            const cleanedReply = replyText
+                .replace(/^\s*[{["]/, "") // Remove leading {, [, or "
+                .replace(/[}\]"]\s*$/, "") // Remove trailing }, ], or "
+                .replace(/['"]\s*:\s*['"]/g, ": ") // Clean up "key": "value" patterns
+                .trim();
+
+            if (!cleanedReply) {
+                elizaLogger.error(
+                    "Reply was empty after cleaning JSON formatting"
+                );
+                return;
+            }
+
+            // Verify the response before sending
+
+            elizaLogger.debug("Final reply text to be sent:", cleanedReply);
 
             // Send the tweet through request queue
             const result = await this.client.requestQueue.add(
@@ -1219,36 +1340,29 @@ export class TwitterPostClient {
         //await this.client.requestQueue.close();
         elizaLogger.log("Twitter post client stopped");
     }
-    private async canPerformAction(): Promise<boolean> {
-        const now = Date.now();
-        if (now - this.lastActionTime < ACTION_COOLDOWN) {
-            // elizaLogger.log(
-            //     `Waiting for action cooldown. Next action available in ${Math.ceil((ACTION_COOLDOWN - (now - this.lastActionTime)) / 1000)} seconds`
-            // );
-            return false;
-        }
-        this.lastActionTime = Date.now();
-        return true;
-    }
-
-    private async enforceActionCooldown(): Promise<boolean> {
-        if (this.isProcessing) {
-            elizaLogger.log("Already processing an action");
-            return false;
+    private async canPerformAction(
+        actionType: "post" | "retweet" | "quote" | "reply"
+    ): Promise<boolean> {
+        // Skip cooldown check and tracking for replies
+        if (actionType === "reply") {
+            return true;
         }
 
         const now = Date.now();
-        const timeSinceLastAction = now - this.lastActionTime;
 
-        if (timeSinceLastAction < this.ACTION_COOLDOWN) {
+        // Check cooldown only for non-reply actions
+        if (
+            this.lastActionTime &&
+            now - this.lastActionTime < this.ACTION_INTERVAL
+        ) {
             elizaLogger.log(
-                `Action cooldown in effect. ${Math.ceil((this.ACTION_COOLDOWN - timeSinceLastAction) / 1000)}s remaining`
+                `Action cooldown in effect. Another action was performed recently.`
             );
             return false;
         }
 
-        this.isProcessing = true;
         this.lastActionTime = now;
+        this.lastActionType = actionType;
         return true;
     }
 
@@ -1261,7 +1375,8 @@ export class TwitterPostClient {
         inReplyTo?: string
     ): Promise<boolean> {
         try {
-            if (!(await this.enforceActionCooldown())) {
+            if (!(await this.canPerformAction("post"))) {
+                elizaLogger.log("Skipping post due to recent action");
                 return false;
             }
 
@@ -1307,8 +1422,41 @@ export class TwitterPostClient {
 
         // Your existing cleaning logic
         return text
-            .replace(/^['"](.*)['"]$/, "$1") // Remove surrounding quotes
-            .replace(/\\n/g, "\n") // Handle newlines
+            .replace(/^['"](.*)['"]$/, "$1")
+            .replace(/\\n/g, "\n")
+            .replace(/^"|"$/g, "")
+            .replace(/^'|'$/g, "")
+            .replace(/\\"/g, '"')
             .trim();
+    }
+    private async verifyResponse(
+        content: string,
+        context: string
+    ): Promise<boolean> {
+        if (content.includes("@") || content.toLowerCase().includes("yo")) {
+            return true;
+        }
+        try {
+            const verificationQuery = `Verify if this response is accurate and appropriate: "${content}". Context: "${context}". Answer with only "true" if it's accurate and appropriate, or "false" if it contains any errors or inappropriate content.`;
+
+            const { text } = await generatePerplexitySearch(
+                verificationQuery,
+                this.runtime
+            );
+
+            // Check if the response contains "true"
+            const isValid = text.toLowerCase().includes("true");
+
+            if (!isValid) {
+                elizaLogger.warn(
+                    `Response verification failed. Content: ${content}`
+                );
+            }
+
+            return isValid;
+        } catch (error) {
+            elizaLogger.error("Error verifying response:", error);
+            return false;
+        }
     }
 }

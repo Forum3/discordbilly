@@ -16,6 +16,8 @@ interface BetItem {
     amount: number;
     executed: boolean;
     date_created: Date;
+    redemption_status: string;
+    profit?: number;
 }
 
 export const getBets: Action = {
@@ -28,8 +30,23 @@ export const getBets: Action = {
         "PREDICTIONS",
         "LINES",
         "PLACED",
+        "RESULTS",
+        "PERFORMANCE",
+        "WIN",
+        "LOST",
+        "PROFIT",
+        "YESTERDAY",
+        "HISTORY",
+        "RECORD",
+        "HOW WERE",
+        "HOW DID",
+        "YESTERDAY'S",
+        "YESTERDAYS",
+        "DO",
+        "PERFORM",
     ],
-    description: "Fetch today's placed sports betting activity",
+    description:
+        "Fetch yesterday's redeemed sports betting activity and total profit/loss",
     validate: async () => true,
     handler: async (
         runtime: IAgentRuntime,
@@ -44,12 +61,23 @@ export const getBets: Action = {
         );
         try {
             const query = `
-                SELECT condition_id, outcome, price, amount, date_created
+                SELECT
+                    condition_id,
+                    outcome,
+                    price,
+                    amount,
+                    date_created,
+                    redemption_status,
+                    CASE
+                        WHEN redemption_status= true AND price > 0 THEN amount * (price/100)
+                        WHEN redemption_status = true AND price < 0 THEN amount * (100/ABS(price))
+                        ELSE -amount
+                    END as profit
                 FROM dailybetdata
                 WHERE executed = true
-                AND date_created::date >= CURRENT_DATE - INTERVAL '1 day'
+                AND date_created::date = CURRENT_DATE - INTERVAL '1 day'
+                AND redemption_status IS NOT NULL
                 ORDER BY date_created DESC
-                LIMIT 10
             `;
 
             elizaLogger.debug("Executing query:", query);
@@ -58,19 +86,8 @@ export const getBets: Action = {
             elizaLogger.debug("Query results:", bets);
 
             if (bets.length === 0) {
-                const now = new Date();
-                const estTime = new Date(
-                    now.toLocaleString("en-US", {
-                        timeZone: "America/New_York",
-                    })
-                );
-                const isPastBettingTime =
-                    estTime.getHours() >= 17 && estTime.getMinutes() >= 15;
-
                 callback({
-                    text: isPastBettingTime
-                        ? "I haven't placed any bets today. Please check back tomorrow!"
-                        : "I haven't placed any bets yet today. I usually place my bets around 5:15pm EST.",
+                    text: "I didn't have any redeemed bets from yesterday. Check back later for today's action! 🎯",
                     content: [],
                 });
                 return true;
@@ -80,18 +97,26 @@ export const getBets: Action = {
                 .map(
                     (bet) =>
                         `🎯 ${bet.outcome}
-                            Amount: $${Number(bet.amount).toFixed(2)}
-
-                            Time: ${new Date(
-                                bet.date_created
-                            ).toLocaleTimeString("en-US", {
+                        Amount: $${Number(bet.amount).toFixed(2)}
+                        ${bet.redemption_status ? (Number(bet.profit) > 0 ? "✅ Won" : "❌ Lost") : "⏳ Pending"}
+                        ${bet.profit ? `Profit: ${Number(bet.profit) > 0 ? "+" : ""}$${Number(bet.profit).toFixed(2)}` : ""}
+                        Time: ${new Date(bet.date_created).toLocaleTimeString(
+                            "en-US",
+                            {
                                 timeZone: "America/New_York",
-                            })} EST`
+                            }
+                        )} EST`
                 )
                 .join("\n\n");
 
+            // Calculate total profit/loss with proper number conversion
+            const totalProfit = bets.reduce(
+                (sum, bet) => sum + (bet.profit ? Number(bet.profit) : 0),
+                0
+            );
+
             callback({
-                text: `Here are my recent bets:\n\n${responseText}`,
+                text: `${responseText}\n\nTotal ${totalProfit >= 0 ? "Profit" : "Loss"}: ${totalProfit >= 0 ? "+" : ""}$${totalProfit.toFixed(2)} 💰`,
                 content: bets,
             });
 

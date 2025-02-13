@@ -6,37 +6,33 @@ import {
     Memory,
     Plugin,
     State,
+    CacheStore,
 } from "@elizaos/core";
 
 import { generatePerplexitySearch } from "./generation.ts";
 import OpenAI from "openai";
 
+// Cache configuration
+const CACHE_TTL = 1800; // 30 minutes
+const CACHE_PREFIX = "perplexity_search:";
+
+// Optimized citation cleaning with regex compilation
+const CITATION_REGEX = /\[\d+\](?:\s*,\s*\[\d+\])*/g;
+const DOUBLE_SPACE_REGEX = /\s{2,}/g;
+const PUNCTUATION_REGEX = /\s+([.,!?:])/g;
+
 export const cleanTextWithCitations = (text: string): string => {
-    // Split the text into lines to preserve formatting
-    const lines = text.split("\n");
-
-    // Process each line individually
-    const cleanedLines = lines.map((line) => {
-        // Only process lines that actually contain citations
-        if (line.includes("[")) {
-            // Remove citations while preserving surrounding context
-            let cleaned = line.replace(/\[\d+\](?:\s*,\s*\[\d+\])*/g, "");
-
-            // Fix any double spaces created by citation removal
-            cleaned = cleaned.replace(/\s{2,}/g, " ");
-
-            // Fix spacing around punctuation
-            cleaned = cleaned.replace(/\s+([.,!?:])/g, "$1");
-
-            return cleaned;
-        }
-
-        // Return unchanged lines that don't have citations
-        return line;
-    });
-
-    // Rejoin the lines with original line breaks
-    return cleanedLines.join("\n");
+    return text
+        .split("\n")
+        .map((line) =>
+            line.includes("[")
+                ? line
+                      .replace(CITATION_REGEX, "")
+                      .replace(DOUBLE_SPACE_REGEX, " ")
+                      .replace(PUNCTUATION_REGEX, "$1")
+                : line
+        )
+        .join("\n");
 };
 
 const perplexitySearch: Action = {
@@ -45,6 +41,7 @@ const perplexitySearch: Action = {
         "SEARCH_WEB",
         "INTERNET_SEARCH",
         "LOOKUP",
+        "CHECK",
         "QUERY_WEB",
         "FIND_ONLINE",
         "SEARCH_ENGINE",
@@ -64,81 +61,83 @@ const perplexitySearch: Action = {
         options: any,
         callback: HandlerCallback
     ) => {
-        elizaLogger.log("Composing state for message:", message);
-        state = (await runtime.composeState(message)) as State;
-        const userId = runtime.agentId;
-        elizaLogger.log("User ID:", userId);
+        try {
+            // Check cache first
+            const cacheKey = `${CACHE_PREFIX}${message.content.text}`;
+            const cachedResult = await runtime.cacheManager.get(cacheKey);
+            if (cachedResult) {
+                elizaLogger.debug("Cache hit for search query");
+                await callback({ text: String(cachedResult) });
+                return true;
+            }
 
-        // Get recent messages from memory
-        const memoryManager = runtime.messageManager;
-        const recentMemories = await memoryManager.getMemories({
-            roomId: message.roomId,
-            unique: true,
-            count: 5,
-        });
-        const recentMessages = recentMemories.filter(
-            (mem) => mem.userId !== userId
-        );
+            // Get recent context
+            const recentMessages = await runtime.messageManager
+                .getMemories({
+                    roomId: message.roomId,
+                    unique: true,
+                    count: 5,
+                })
+                .then((memories) =>
+                    memories
+                        .filter((mem) => mem.userId !== runtime.agentId)
+                        .map((mem) => ({
+                            role: "user" as const,
+                            content: mem.content.text,
+                        }))
+                        .reverse()
+                );
 
-        const openai = new OpenAI();
+            // Rewrite search query with context
+            const openai = new OpenAI();
+            const rewrittenQuery = await openai.chat.completions
+                .create({
+                    messages: [
+                        ...recentMessages,
+                        {
+                            role: "system",
+                            content: `Rewrite this search query incorporating context: "${message.content.text}"`,
+                        },
+                    ],
+                    model: "sonar",
+                    temperature: 0.1,
+                    max_tokens: 100,
+                })
+                .then(
+                    (response) =>
+                        response.choices[0]?.message?.content ||
+                        message.content.text
+                );
 
-        const webSearchPrompt = message.content.text;
+            // Perform search
+            const { text, citations } = await generatePerplexitySearch(
+                rewrittenQuery,
+                runtime
+            );
+            const cleanedText = cleanTextWithCitations(text);
 
-        elizaLogger.log("web search prompt received:", webSearchPrompt);
+            if (cleanedText) {
+                // Cache successful result
+                await runtime.cacheManager.set(cacheKey, cleanedText, {
+                    expires: CACHE_TTL,
+                });
+                await callback({
+                    text: cleanedText,
+                    metadata: {
+                        citations,
+                        originalQuery: message.content.text,
+                    },
+                });
+                return true;
+            }
 
-        const recentMessagesLLM = recentMessages
-            .map((mem) => ({
-                role: "user" as const,
-                content: mem.content.text,
-            }))
-            .reverse();
-
-        elizaLogger.log(
-            "Rewriting web search prompt with recent messages:",
-            recentMessagesLLM
-        );
-
-        const rewriteResponse = await openai.chat.completions.create({
-            messages: [
-                ...recentMessagesLLM,
-                {
-                    role: "system",
-                    content: `
-                        A user has initiated a web search with the following query: \`${webSearchPrompt}\`
-                        Their previous messages precede this one.
-                        Rewrite the query as a standalone search query.
-                        `,
-                },
-            ],
-            model: "gpt-4o",
-            temperature: 0.1,
-        });
-
-        const rewrittenWebSearchPrompt =
-            rewriteResponse.choices[0]?.message?.content || webSearchPrompt;
-
-        elizaLogger.log(
-            "Rewritten web search prompt:",
-            rewrittenWebSearchPrompt
-        );
-
-        elizaLogger.log(
-            "Generating web search with prompt:",
-            rewrittenWebSearchPrompt
-        );
-        const { text: text, citations: sources } =
-            await generatePerplexitySearch(rewrittenWebSearchPrompt, runtime);
-
-        // Remove citation references from the text of the form [1], [2], etc.
-        const textWithoutCitations = cleanTextWithCitations(text);
-
-        if (textWithoutCitations) {
+            elizaLogger.error("Search failed or returned no data");
+            return false;
+        } catch (error) {
+            elizaLogger.error("Error in perplexity search:", error);
             await callback({
-                text: textWithoutCitations,
+                text: "I apologize, but I encountered an error while searching. Please try again.",
             });
-            return true;
-        } else {
-            elizaLogger.error("search failed or returned no data.");
             return false;
         }
     },
@@ -249,7 +248,7 @@ const perplexitySearch: Action = {
 
 export const PerplexitySearchPlugin: Plugin = {
     name: "perplexitySearch",
-    description: "Search web",
+    description: "Enhanced web search capabilities",
     actions: [perplexitySearch],
     evaluators: [],
     providers: [],

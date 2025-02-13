@@ -20,7 +20,7 @@ export const generatePerplexitySearch = async (
         const completion = (await openai.chat.completions.create({
             messages: [{ role: "user", content: query }],
             model: "sonar-pro",
-            temperature: 0.7,
+            temperature: 0.5,
         })) as unknown as PerplexityCompletion;
 
         const answer = completion.choices[0]?.message?.content || "";

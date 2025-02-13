@@ -1,44 +1,36 @@
 import { elizaLogger } from "@elizaos/core";
 import {
     Action,
+    ActionExample,
     HandlerCallback,
     IAgentRuntime,
     Memory,
     State,
-    CacheOptions,
+    //CacheOptions,
 } from "@elizaos/core";
 import { generatePerplexitySearch } from "../generation";
+import { getGamesExamples } from "../examples";
 
 // Helper function to format individual sport games in a casual style
 function formatSportGames(gamesText: string): string {
-    console.log("Raw gamesText:", gamesText); // Add a log to check the data format
-    // Check if there's actual game data
-    if (gamesText.includes("No games found") || !gamesText.includes("|")) {
-        return "No games scheduled for today.";
+    console.log("Raw gamesText:", gamesText);
+
+    const gameRegex = /([\w\s]+) @ ([\w\s]+)\s+(\d{1,2}:\d{2} [APM]{2})?/g;
+    let match;
+    const formattedGames = [];
+
+    while ((match = gameRegex.exec(gamesText)) !== null) {
+        const away = match[1].trim();
+        const home = match[2].trim();
+        const time = match[3] ? `at ${match[3]}` : "(Time TBD)";
+        formattedGames.push(`🏀 ${away} vs ${home} ${time}`);
     }
 
-    // Split the text into lines and find the table rows
-    const lines = gamesText.split("\n");
-    const gameLines = lines.filter(
-        (line) => line.includes("|") && !line.includes("Away Team")
-    );
-
-    if (!gameLines.length) {
-        return "No games found.";
+    if (!formattedGames.length) {
+        return gamesText;
     }
 
-    const formattedGames = gameLines
-        .map((line) => {
-            const [away, home, time] = line
-                .split("|")
-                .map((cell) => cell.trim());
-            if (!away || !home || !time) return null;
-            return `- ${away} vs ${home} at ${time}`;
-        })
-        .filter((game) => game !== null)
-        .join("\n");
-
-    return "🏀 NBA Games Today:\n" + formattedGames;
+    return "🏀 NBA Games Today:\n" + formattedGames.join("\n");
 }
 
 export const getGames: Action = {
@@ -47,10 +39,34 @@ export const getGames: Action = {
         "GET_GAMES",
         "GAMES",
         "SCHEDULE",
+        "PLAYING",
+        "LINES",
         "MATCHES",
         "SPORTS",
         "TODAY",
         "SPORTS_SCHEDULE",
+        "NBA",
+        "BASKETBALL",
+        "SCORE",
+        "BETS",
+        "BETTING_LINES",
+        "GAMEDAY",
+        "UPCOMING_GAMES",
+        "SPORTS_EVENTS",
+        "SPORTS_LIST",
+        "NBA_SCHEDULE",
+        "WHAT_GAMES",
+        "TODAY'S_GAMES",
+        "GAMES_TODAY",
+        "SPORTS_TODAY",
+        "EVENTS_TODAY",
+        "NBA_TODAY",
+        "TODAY_IN_SPORTS",
+        "MATCHUP",
+        "GAME_TIME",
+        "GAME_INFO",
+        "LIVE_GAMES",
+        "SCHEDULED_GAMES",
     ],
     description:
         "Get today's sports games schedule and reformat the response to be easy to read.",
@@ -76,7 +92,7 @@ export const getGames: Action = {
             const fullDate = formatter.format(now);
 
             // Create cache key based on the date
-            const cacheKey = `games_${now.toISOString().split("T")[0]}`;
+            //const cacheKey = `games_${now.toISOString().split("T")[0]}`;
 
             // Try to get from cache first
             // const cachedGames = await runtime.cacheManager.get(cacheKey);
@@ -101,9 +117,9 @@ export const getGames: Action = {
 
             if (allGames) {
                 // Store in cache for 30 minutes (1800 seconds)
-                await runtime.cacheManager.set(cacheKey, allGames, {
-                    ttl: 86400,
-                } as CacheOptions);
+                // await runtime.cacheManager.set(cacheKey, allGames, {
+                //     ttl: 86400,
+                // } as CacheOptions);
 
                 await callback({
                     text: formatSportGames(allGames),
@@ -122,83 +138,7 @@ export const getGames: Action = {
         }
     },
 
-    examples: [
-        [
-            {
-                user: "{{user1}}",
-                content: {
-                    text: "What games are on today?",
-                },
-            },
-            {
-                user: "{{agent}}",
-                content: {
-                    text: "For which sport?",
-                },
-            },
-            {
-                user: "{{user1}}",
-                content: {
-                    text: "Basketball",
-                },
-            },
-            {
-                user: "{{agent}}",
-                content: {
-                    text: "Let me check today's basketball games for you.",
-                    action: "GET_GAMES",
-                },
-            },
-            {
-                user: "{{agent}}",
-                content: {
-                    text: "Today's NBA games: Lakers vs. Warriors at 7:00 PM ET, Celtics vs. Heat at 8:30 PM ET.",
-                },
-            },
-        ],
-        [
-            {
-                user: "{{user1}}",
-                content: {
-                    text: "Are there any soccer matches today?",
-                },
-            },
-            {
-                user: "{{agent}}",
-                content: {
-                    text: "I'll check today's soccer matches for you.",
-                    action: "GET_TODAYS_SPORTS_GAMES",
-                },
-            },
-            {
-                user: "{{agent}}",
-                content: {
-                    text: "Today's soccer matches: Manchester United vs. Arsenal at 3:00 PM GMT, Real Madrid vs. Barcelona at 5:00 PM GMT.",
-                },
-            },
-        ],
-        [
-            {
-                user: "{{user1}}",
-                content: {
-                    text: "What time is the Yankees game today?",
-                },
-            },
-            {
-                user: "{{agent}}",
-                content: {
-                    text: "I'll check the Yankees' schedule for today.",
-                    action: "GET_TODAYS_SPORTS_GAMES",
-                },
-            },
-            {
-                user: "{{agent}}",
-                content: {
-                    text: "The New York Yankees are playing the Boston Red Sox at 7:05 PM ET.",
-                },
-            },
-        ],
-    ],
+    examples: getGamesExamples as ActionExample[][],
 } as Action;
 
 export default getGames;
