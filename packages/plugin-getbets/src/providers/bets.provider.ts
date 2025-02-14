@@ -42,6 +42,9 @@ export const betProvider: Provider = {
                 "how did",
                 "do",
                 "perform",
+                "last night",
+                "last night's",
+                "last nights",
                 "yesterday's",
                 "yesterdays",
             ].some((word) => text.includes(word));
@@ -82,9 +85,9 @@ export const betProvider: Provider = {
             const responseText = bets
                 .map(
                     (bet) => `🎯 ${bet.outcome}
-Amount: $${Number(bet.amount).toFixed(2)}
-Odds: ${bet.price > 0 ? "+" : ""}${bet.price}
-Time: ${new Date(bet.date_created).toLocaleTimeString("en-US", { timeZone: "America/New_York" })} EST`
+                Amount: $${Number(bet.amount).toFixed(2)}
+                Odds: ${bet.price > 0 ? "+" : ""}${bet.price}
+                Time: ${new Date(bet.date_created).toLocaleTimeString("en-US", { timeZone: "America/New_York" })} EST`
                 )
                 .join("\n\n");
 
