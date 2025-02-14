@@ -81,6 +81,7 @@
         "@elizaos/plugin-obsidian": "workspace:*",
         "@elizaos/plugin-opacity": "workspace:*",
         "@elizaos/plugin-open-weather": "workspace:*",
+        "@elizaos/plugin-player-props": "workspace:*",
         "@elizaos/plugin-primus": "workspace:*",
         "@elizaos/plugin-quai": "workspace:*",
         "@elizaos/plugin-sgx": "workspace:*",

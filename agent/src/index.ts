@@ -13,6 +13,7 @@ import { TwitterClientInterface } from "@elizaos/client-twitter";
 // import { ReclaimAdapter } from "@elizaos/plugin-reclaim";
 import { PrimusAdapter } from "@elizaos/plugin-primus";
 import { gameLinesPlugin } from "@elizaos/plugin-game-lines";
+import { playerPropsPlugin } from "@elizaos/plugin-player-props";
 
 import {
     AgentRuntime,
@@ -719,6 +720,7 @@ export async function createAgent(
             //getBetsPlugin,
             //webSearchPlugin,
             PerplexitySearchPlugin,
+            playerPropsPlugin,
 
             getSecret(character, "TAVILY_API_KEY") ? webSearchPlugin : null,
             getSecret(character, "SOLANA_PUBLIC_KEY") ||
