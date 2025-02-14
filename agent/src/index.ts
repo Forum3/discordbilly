@@ -715,12 +715,12 @@ export async function createAgent(
         plugins: [
             bootstrapPlugin,
             //sportsNewsPlugin,
-            getGamesPlugin,
-            gameLinesPlugin,
+            //getGamesPlugin,
+            //gameLinesPlugin,
             //getBetsPlugin,
             //webSearchPlugin,
             PerplexitySearchPlugin,
-            playerPropsPlugin,
+            //playerPropsPlugin,
 
             getSecret(character, "TAVILY_API_KEY") ? webSearchPlugin : null,
             getSecret(character, "SOLANA_PUBLIC_KEY") ||

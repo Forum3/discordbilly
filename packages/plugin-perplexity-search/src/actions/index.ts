@@ -40,22 +40,50 @@ export const cleanTextWithCitations = (text: string): string => {
 };
 
 const perplexitySearch: Action = {
-    name: "WEB_SEARCH",
+    name: "PERPLEXITY_WEB_SEARCH",
     similes: [
-        "SEARCH_WEB",
-        "INTERNET_SEARCH",
+        "SEARCH",
         "LOOKUP",
-        "QUERY_WEB",
-        "FIND_ONLINE",
-        "SEARCH_ENGINE",
-        "WEB_LOOKUP",
-        "ONLINE_SEARCH",
-        "FIND_INFORMATION",
+        "FIND",
+        "CHECK",
+        "TELL_ME",
+        "WHAT_IS",
+        "WHO_IS",
+        "WHERE_IS",
+        "WHEN_IS",
+        "HOW_IS",
+        "WHY_IS",
+        "GET_INFO",
+        "SEARCH_FOR",
+        "FIND_OUT",
     ],
     description:
-        "Perform a web search to find information related to the message.",
+        "Default search action for finding information unless explicitly about betting",
     validate: async (runtime: IAgentRuntime, message: Memory) => {
-        return !!runtime.getSetting("PERPLEXITY_API_KEY");
+        const hasKey = !!runtime.getSetting("PERPLEXITY_API_KEY");
+        if (!hasKey) return false;
+
+        const text = message.content.text.toLowerCase();
+
+        // Don't trigger for betting-related queries
+        const bettingKeywords = [
+            "bet",
+            "odds",
+            "gambling",
+            "wager",
+            "parlay",
+            "spread",
+            "moneyline",
+            "prop bet",
+            "betting",
+        ];
+
+        const isBettingQuery = bettingKeywords.some((keyword) =>
+            text.includes(keyword)
+        );
+
+        // Return true for all non-betting queries
+        return !isBettingQuery;
     },
     handler: async (
         runtime: IAgentRuntime,
@@ -80,7 +108,10 @@ const perplexitySearch: Action = {
             (mem) => mem.userId !== userId
         );
 
-        const openai = new OpenAI();
+        const openai = new OpenAI({
+            apiKey: runtime.getSetting("PERPLEXITY_API_KEY"),
+            baseURL: "https://api.perplexity.ai",
+        });
 
         const webSearchPrompt = message.content.text;
 
@@ -100,17 +131,20 @@ const perplexitySearch: Action = {
 
         const rewriteResponse = await openai.chat.completions.create({
             messages: [
-                ...recentMessagesLLM,
                 {
                     role: "system",
                     content: `
                         A user has initiated a web search with the following query: \`${webSearchPrompt}\`
                         Their previous messages precede this one.
                         Rewrite the query as a standalone search query.
-                        `,
+                    `,
+                },
+                {
+                    role: "user",
+                    content: webSearchPrompt,
                 },
             ],
-            model: "sonar-pro",
+            model: "sonar",
             temperature: 0.1,
         });
 
@@ -146,6 +180,32 @@ const perplexitySearch: Action = {
         [
             {
                 user: "{{user1}}",
+                content: { text: "Who has the best record in the NBA?" },
+            },
+            {
+                user: "{{agentName}}",
+                content: {
+                    text: "Let me check the current NBA standings:",
+                    action: "PERPLEXITY_WEB_SEARCH",
+                },
+            },
+        ],
+        [
+            {
+                user: "{{user1}}",
+                content: { text: "What's the current NBA standings?" },
+            },
+            {
+                user: "{{agentName}}",
+                content: {
+                    text: "I'll look up the current NBA standings for you:",
+                    action: "PERPLEXITY_WEB_SEARCH",
+                },
+            },
+        ],
+        [
+            {
+                user: "{{user1}}",
                 content: {
                     text: "Who won the sports game today?",
                 },
@@ -154,7 +214,7 @@ const perplexitySearch: Action = {
                 user: "{{agentName}}",
                 content: {
                     text: "Let me take a look...",
-                    action: "WEB_SEARCH",
+                    action: "PERPLEXITY_WEB_SEARCH",
                 },
             },
         ],
@@ -169,7 +229,7 @@ const perplexitySearch: Action = {
                 user: "{{agentName}}",
                 content: {
                     text: "These are the players that absolutely crushed it today:",
-                    action: "WEB_SEARCH",
+                    action: "PERPLEXITY_WEB_SEARCH",
                 },
             },
         ],
@@ -184,7 +244,7 @@ const perplexitySearch: Action = {
                 user: "{{agentName}}",
                 content: {
                     text: "Here is the schedule for the next FIFA World Cup:",
-                    action: "WEB_SEARCH",
+                    action: "PERPLEXITY_WEB_SEARCH",
                 },
             },
         ],
@@ -197,7 +257,7 @@ const perplexitySearch: Action = {
                 user: "{{agentName}}",
                 content: {
                     text: "These are the latest odds for the NBA finals:",
-                    action: "WEB_SEARCH",
+                    action: "PERPLEXITY_WEB_SEARCH",
                 },
             },
         ],
@@ -212,7 +272,7 @@ const perplexitySearch: Action = {
                 user: "{{agentName}}",
                 content: {
                     text: "Here are the current trending movies in the US:",
-                    action: "WEB_SEARCH",
+                    action: "PERPLEXITY_WEB_SEARCH",
                 },
             },
         ],
@@ -227,7 +287,7 @@ const perplexitySearch: Action = {
                 user: "{{agentName}}",
                 content: {
                     text: "Here is the latest score from the NBA finals:",
-                    action: "WEB_SEARCH",
+                    action: "PERPLEXITY_WEB_SEARCH",
                 },
             },
         ],
@@ -240,7 +300,37 @@ const perplexitySearch: Action = {
                 user: "{{agentName}}",
                 content: {
                     text: "Here is the information about the next Apple keynote event:",
-                    action: "WEB_SEARCH",
+                    action: "PERPLEXITY_WEB_SEARCH",
+                },
+            },
+        ],
+        [
+            {
+                user: "{{user1}}",
+                content: {
+                    text: "What were the biggest moments of tonights games?",
+                },
+            },
+            {
+                user: "{{agentName}}",
+                content: {
+                    text: "Let me search for tonight's game highlights and key moments:",
+                    action: "PERPLEXITY_WEB_SEARCH",
+                },
+            },
+        ],
+        [
+            {
+                user: "{{user1}}",
+                content: {
+                    text: "How did the games go today?",
+                },
+            },
+            {
+                user: "{{agentName}}",
+                content: {
+                    text: "I'll check today's game results and highlights:",
+                    action: "PERPLEXITY_WEB_SEARCH",
                 },
             },
         ],

@@ -158,7 +158,6 @@ export class DirectClient {
                 }
 
                 let runtime = this.agents.get(agentId);
-                const apiKey = runtime.getSetting("OPENAI_API_KEY");
 
                 // if runtime is null, look for runtime with the same name
                 if (!runtime) {
@@ -175,7 +174,8 @@ export class DirectClient {
                 }
 
                 const openai = new OpenAI({
-                    apiKey,
+                    apiKey: runtime.getSetting("PERPLEXITY_API_KEY"),
+                    baseURL: "https://api.perplexity.ai",
                 });
 
                 const transcription = await openai.audio.transcriptions.create({

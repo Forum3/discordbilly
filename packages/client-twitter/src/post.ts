@@ -145,17 +145,15 @@ export const generatePerplexitySearch = async (
     query: string,
     runtime: IAgentRuntime
 ): Promise<{ text: string; citations: string[] }> => {
-    const apiKey = runtime.getSetting("PERPLEXITY_API_KEY");
-
     const openai = new OpenAI({
-        apiKey: apiKey,
+        apiKey: runtime.getSetting("PERPLEXITY_API_KEY"),
         baseURL: "https://api.perplexity.ai",
     });
 
     try {
         const completion = (await openai.chat.completions.create({
             messages: [{ role: "user", content: query }],
-            model: "sonar-pro",
+            model: "sonar",
             temperature: 0.5,
         })) as unknown as PerplexityCompletion;
 

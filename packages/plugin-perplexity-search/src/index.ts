@@ -6,53 +6,84 @@ import {
     Memory,
     Plugin,
     State,
-    CacheStore,
 } from "@elizaos/core";
 
-import { generatePerplexitySearch } from "./generation.ts";
+import { generatePerplexitySearch } from "./generation";
 import OpenAI from "openai";
 
-// Cache configuration
-const CACHE_TTL = 1800; // 30 minutes
-const CACHE_PREFIX = "perplexity_search:";
-
-// Optimized citation cleaning with regex compilation
-const CITATION_REGEX = /\[\d+\](?:\s*,\s*\[\d+\])*/g;
-const DOUBLE_SPACE_REGEX = /\s{2,}/g;
-const PUNCTUATION_REGEX = /\s+([.,!?:])/g;
-
 export const cleanTextWithCitations = (text: string): string => {
-    return text
-        .split("\n")
-        .map((line) =>
-            line.includes("[")
-                ? line
-                      .replace(CITATION_REGEX, "")
-                      .replace(DOUBLE_SPACE_REGEX, " ")
-                      .replace(PUNCTUATION_REGEX, "$1")
-                : line
-        )
-        .join("\n");
+    // Split the text into lines to preserve formatting
+    const lines = text.split("\n");
+
+    // Process each line individually
+    const cleanedLines = lines.map((line) => {
+        // Only process lines that actually contain citations
+        if (line.includes("[")) {
+            // Remove citations while preserving surrounding context
+            let cleaned = line.replace(/\[\d+\](?:\s*,\s*\[\d+\])*/g, "");
+
+            // Fix any double spaces created by citation removal
+            cleaned = cleaned.replace(/\s{2,}/g, " ");
+
+            // Fix spacing around punctuation
+            cleaned = cleaned.replace(/\s+([.,!?:])/g, "$1");
+
+            return cleaned;
+        }
+
+        // Return unchanged lines that don't have citations
+        return line;
+    });
+
+    // Rejoin the lines with original line breaks
+    return cleanedLines.join("\n");
 };
 
 const perplexitySearch: Action = {
-    name: "WEB_SEARCH",
+    name: "PERPLEXITY_WEB_SEARCH",
     similes: [
-        "SEARCH_WEB",
-        "INTERNET_SEARCH",
+        "SEARCH",
         "LOOKUP",
+        "FIND",
         "CHECK",
-        "QUERY_WEB",
-        "FIND_ONLINE",
-        "SEARCH_ENGINE",
-        "WEB_LOOKUP",
-        "ONLINE_SEARCH",
-        "FIND_INFORMATION",
+        "TELL_ME",
+        "WHAT_IS",
+        "WHO_IS",
+        "WHERE_IS",
+        "WHEN_IS",
+        "HOW_IS",
+        "WHY_IS",
+        "GET_INFO",
+        "SEARCH_FOR",
+        "FIND_OUT",
     ],
     description:
-        "Perform a web search to find information related to the message.",
+        "Default search action for finding information unless explicitly about betting",
     validate: async (runtime: IAgentRuntime, message: Memory) => {
-        return !!runtime.getSetting("PERPLEXITY_API_KEY");
+        const hasKey = !!runtime.getSetting("PERPLEXITY_API_KEY");
+        if (!hasKey) return false;
+
+        const text = message.content.text.toLowerCase();
+
+        // Don't trigger for betting-related queries
+        const bettingKeywords = [
+            "bet",
+            "odds",
+            "gambling",
+            "wager",
+            "parlay",
+            "spread",
+            "moneyline",
+            "prop bet",
+            "betting",
+        ];
+
+        const isBettingQuery = bettingKeywords.some((keyword) =>
+            text.includes(keyword)
+        );
+
+        // Return true for all non-betting queries
+        return !isBettingQuery;
     },
     handler: async (
         runtime: IAgentRuntime,
@@ -61,83 +92,87 @@ const perplexitySearch: Action = {
         options: any,
         callback: HandlerCallback
     ) => {
-        try {
-            // Check cache first
-            const cacheKey = `${CACHE_PREFIX}${message.content.text}`;
-            const cachedResult = await runtime.cacheManager.get(cacheKey);
-            if (cachedResult) {
-                elizaLogger.debug("Cache hit for search query");
-                await callback({ text: String(cachedResult) });
-                return true;
-            }
+        elizaLogger.log("Composing state for message:", message);
+        state = (await runtime.composeState(message)) as State;
+        const userId = runtime.agentId;
+        elizaLogger.log("User ID:", userId);
 
-            // Get recent context
-            const recentMessages = await runtime.messageManager
-                .getMemories({
-                    roomId: message.roomId,
-                    unique: true,
-                    count: 5,
-                })
-                .then((memories) =>
-                    memories
-                        .filter((mem) => mem.userId !== runtime.agentId)
-                        .map((mem) => ({
-                            role: "user" as const,
-                            content: mem.content.text,
-                        }))
-                        .reverse()
-                );
+        // Get recent messages from memory
+        const memoryManager = runtime.messageManager;
+        const recentMemories = await memoryManager.getMemories({
+            roomId: message.roomId,
+            unique: true,
+            count: 5,
+        });
+        const recentMessages = recentMemories.filter(
+            (mem) => mem.userId !== userId
+        );
 
-            // Rewrite search query with context
-            const openai = new OpenAI();
-            const rewrittenQuery = await openai.chat.completions
-                .create({
-                    messages: [
-                        ...recentMessages,
-                        {
-                            role: "system",
-                            content: `Rewrite this search query incorporating context: "${message.content.text}"`,
-                        },
-                    ],
-                    model: "sonar-pro",
-                    temperature: 0.1,
-                    max_tokens: 100,
-                })
-                .then(
-                    (response) =>
-                        response.choices[0]?.message?.content ||
-                        message.content.text
-                );
+        const openai = new OpenAI({
+            apiKey: runtime.getSetting("PERPLEXITY_API_KEY"),
+            baseURL: "https://api.perplexity.ai",
+        });
 
-            // Perform search
-            const { text, citations } = await generatePerplexitySearch(
-                rewrittenQuery,
-                runtime
-            );
-            const cleanedText = cleanTextWithCitations(text);
+        const webSearchPrompt = message.content.text;
 
-            if (cleanedText) {
-                // Cache successful result
-                await runtime.cacheManager.set(cacheKey, cleanedText, {
-                    expires: CACHE_TTL,
-                });
-                await callback({
-                    text: cleanedText,
-                    metadata: {
-                        citations,
-                        originalQuery: message.content.text,
-                    },
-                });
-                return true;
-            }
+        elizaLogger.log("web search prompt received:", webSearchPrompt);
 
-            elizaLogger.error("Search failed or returned no data");
-            return false;
-        } catch (error) {
-            elizaLogger.error("Error in perplexity search:", error);
+        const recentMessagesLLM = recentMessages
+            .map((mem) => ({
+                role: "user" as const,
+                content: mem.content.text,
+            }))
+            .reverse();
+
+        elizaLogger.log(
+            "Rewriting web search prompt with recent messages:",
+            recentMessagesLLM
+        );
+
+        const rewriteResponse = await openai.chat.completions.create({
+            messages: [
+                {
+                    role: "system",
+                    content: `
+                        A user has initiated a web search with the following query: \`${webSearchPrompt}\`
+                        Their previous messages precede this one.
+                        Rewrite the query as a standalone search query.
+                    `,
+                },
+                {
+                    role: "user",
+                    content: webSearchPrompt,
+                },
+            ],
+            model: "sonar",
+            temperature: 0.1,
+        });
+
+        const rewrittenWebSearchPrompt =
+            rewriteResponse.choices[0]?.message?.content || webSearchPrompt;
+
+        elizaLogger.log(
+            "Rewritten web search prompt:",
+            rewrittenWebSearchPrompt
+        );
+
+        elizaLogger.log(
+            "Generating web search with prompt:",
+            rewrittenWebSearchPrompt
+        );
+        const { text: text, citations: sources } =
+            await generatePerplexitySearch(rewrittenWebSearchPrompt, runtime);
+
+        // Remove citation references from the text of the form [1], [2], etc.
+        const textWithoutCitations = cleanTextWithCitations(text);
+
+        if (textWithoutCitations) {
             await callback({
-                text: "I apologize, but I encountered an error while searching. Please try again.",
+                text: textWithoutCitations,
             });
+            return true;
+        } else {
+            elizaLogger.error("search failed or returned no data.");
             return false;
         }
     },
@@ -145,15 +180,26 @@ const perplexitySearch: Action = {
         [
             {
                 user: "{{user1}}",
-                content: {
-                    text: "Find the latest news about SpaceX launches.",
-                },
+                content: { text: "Who has the best record in the NBA?" },
             },
             {
                 user: "{{agentName}}",
                 content: {
-                    text: "Here is the latest news about SpaceX launches:",
-                    action: "WEB_SEARCH",
+                    text: "Let me check the current NBA standings:",
+                    action: "PERPLEXITY_WEB_SEARCH",
+                },
+            },
+        ],
+        [
+            {
+                user: "{{user1}}",
+                content: { text: "What's the current NBA standings?" },
+            },
+            {
+                user: "{{agentName}}",
+                content: {
+                    text: "I'll look up the current NBA standings for you:",
+                    action: "PERPLEXITY_WEB_SEARCH",
                 },
             },
         ],
@@ -161,14 +207,29 @@ const perplexitySearch: Action = {
             {
                 user: "{{user1}}",
                 content: {
-                    text: "Can you find details about the iPhone 16 release?",
+                    text: "Who won the sports game today?",
                 },
             },
             {
                 user: "{{agentName}}",
                 content: {
-                    text: "Here are the details I found about the iPhone 16 release:",
-                    action: "WEB_SEARCH",
+                    text: "Let me take a look...",
+                    action: "PERPLEXITY_WEB_SEARCH",
+                },
+            },
+        ],
+        [
+            {
+                user: "{{user1}}",
+                content: {
+                    text: "Who were the star players in todays sports games?",
+                },
+            },
+            {
+                user: "{{agentName}}",
+                content: {
+                    text: "These are the players that absolutely crushed it today:",
+                    action: "PERPLEXITY_WEB_SEARCH",
                 },
             },
         ],
@@ -183,20 +244,20 @@ const perplexitySearch: Action = {
                 user: "{{agentName}}",
                 content: {
                     text: "Here is the schedule for the next FIFA World Cup:",
-                    action: "WEB_SEARCH",
+                    action: "PERPLEXITY_WEB_SEARCH",
                 },
             },
         ],
         [
             {
                 user: "{{user1}}",
-                content: { text: "Check the latest stock price of Tesla." },
+                content: { text: "Check the latest odds of the NBA finals." },
             },
             {
                 user: "{{agentName}}",
                 content: {
-                    text: "Here is the latest stock price of Tesla I found:",
-                    action: "WEB_SEARCH",
+                    text: "These are the latest odds for the NBA finals:",
+                    action: "PERPLEXITY_WEB_SEARCH",
                 },
             },
         ],
@@ -211,7 +272,7 @@ const perplexitySearch: Action = {
                 user: "{{agentName}}",
                 content: {
                     text: "Here are the current trending movies in the US:",
-                    action: "WEB_SEARCH",
+                    action: "PERPLEXITY_WEB_SEARCH",
                 },
             },
         ],
@@ -226,7 +287,7 @@ const perplexitySearch: Action = {
                 user: "{{agentName}}",
                 content: {
                     text: "Here is the latest score from the NBA finals:",
-                    action: "WEB_SEARCH",
+                    action: "PERPLEXITY_WEB_SEARCH",
                 },
             },
         ],
@@ -239,7 +300,37 @@ const perplexitySearch: Action = {
                 user: "{{agentName}}",
                 content: {
                     text: "Here is the information about the next Apple keynote event:",
-                    action: "WEB_SEARCH",
+                    action: "PERPLEXITY_WEB_SEARCH",
+                },
+            },
+        ],
+        [
+            {
+                user: "{{user1}}",
+                content: {
+                    text: "What were the biggest moments of tonights games?",
+                },
+            },
+            {
+                user: "{{agentName}}",
+                content: {
+                    text: "Let me search for tonight's game highlights and key moments:",
+                    action: "PERPLEXITY_WEB_SEARCH",
+                },
+            },
+        ],
+        [
+            {
+                user: "{{user1}}",
+                content: {
+                    text: "How did the games go today?",
+                },
+            },
+            {
+                user: "{{agentName}}",
+                content: {
+                    text: "I'll check today's game results and highlights:",
+                    action: "PERPLEXITY_WEB_SEARCH",
                 },
             },
         ],
@@ -248,7 +339,7 @@ const perplexitySearch: Action = {
 
 export const PerplexitySearchPlugin: Plugin = {
     name: "perplexitySearch",
-    description: "Enhanced web search capabilities",
+    description: "Search web",
     actions: [perplexitySearch],
     evaluators: [],
     providers: [],
