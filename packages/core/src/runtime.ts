@@ -729,8 +729,6 @@ export class AgentRuntime implements IAgentRuntime {
         state?: State,
         callback?: HandlerCallback
     ): Promise<void> {
-        let actionTriggered = false; // Track if any action was triggered.
-
         for (const response of responses) {
             if (!response.content?.action) {
                 elizaLogger.warn("No action found in the response content.");
@@ -757,10 +755,15 @@ export class AgentRuntime implements IAgentRuntime {
             if (!action) {
                 elizaLogger.info("Attempting to find action in similes.");
                 for (const _action of this.actions) {
-                    const simileAction = _action.similes.find((simile) =>
-                        normalizedAction
-                            .split(" ")
-                            .some((word) => simile.toLowerCase().includes(word))
+                    const simileAction = _action.similes.find(
+                        (simile) =>
+                            simile
+                                .toLowerCase()
+                                .replace("_", "")
+                                .includes(normalizedAction) ||
+                            normalizedAction.includes(
+                                simile.toLowerCase().replace("_", "")
+                            )
                     );
                     if (simileAction) {
                         action = _action;
@@ -774,51 +777,26 @@ export class AgentRuntime implements IAgentRuntime {
 
             if (!action) {
                 elizaLogger.error(
-                    "No action found for message:",
-                    message.content
+                    "No action found for",
+                    response.content.action
                 );
                 continue;
             }
 
             if (!action.handler) {
-                elizaLogger.error(
-                    `Action ${action.name} has no handler. Triggering fallback.`
-                );
-                await callback({
-                    text: "I'm sorry, I cannot process this action right now.",
-                });
-                return;
+                elizaLogger.error(`Action ${action.name} has no handler.`);
+                continue;
             }
 
             try {
                 elizaLogger.info(
                     `Executing handler for action: ${action.name}`
                 );
-                const response = await action.handler(
-                    this,
-                    message,
-                    state,
-                    {},
-                    callback
-                );
-                elizaLogger.info(`Handler response: ${response}`);
-                actionTriggered = true; // Mark that an action was triggered.
+                await action.handler(this, message, state, {}, callback);
             } catch (error) {
                 elizaLogger.error(error);
             }
         }
-
-        if (actionTriggered) {
-            elizaLogger.info(
-                "Action triggered successfully. Suppressing default message."
-            );
-            return;
-        }
-
-        elizaLogger.info("No action triggered. Processing fallback response.");
-        await callback({
-            text: "I couldn't process that request. Please try asking about specific actions.",
-        });
     }
 
     /**

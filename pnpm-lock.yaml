@@ -163,6 +163,9 @@ importers:
       '@elizaos/core':
         specifier: workspace:*
         version: link:../packages/core
+      '@elizaos/game-lines-provider':
+        specifier: workspace:*
+        version: link:../packages/game-lines-provider
       '@elizaos/plugin-0g':
         specifier: workspace:*
         version: link:../packages/plugin-0g
@@ -238,6 +241,9 @@ importers:
       '@elizaos/plugin-fuel':
         specifier: workspace:*
         version: link:../packages/plugin-fuel
+      '@elizaos/plugin-game-lines':
+        specifier: workspace:*
+        version: link:../packages/plugin-game-lines
       '@elizaos/plugin-genlayer':
         specifier: workspace:*
         version: link:../packages/plugin-genlayer
@@ -1228,6 +1234,28 @@ importers:
         specifier: 2.0.0
         version: 2.0.0(typescript@5.7.3)
 
+  packages/game-lines-provider:
+    dependencies:
+      '@elizaos/core':
+        specifier: workspace:*
+        version: link:../core
+      axios:
+        specifier: ^1.6.7
+        version: 1.7.9(debug@4.4.0)
+      date-fns:
+        specifier: ^3.3.1
+        version: 3.6.0
+      date-fns-tz:
+        specifier: ^2.0.0
+        version: 2.0.1(date-fns@3.6.0)
+      dotenv:
+        specifier: ^16.4.5
+        version: 16.4.7
+    devDependencies:
+      tsup:
+        specifier: ^8.0.0
+        version: 8.3.5(@swc/core@1.10.7(@swc/helpers@0.5.15))(jiti@2.4.2)(postcss@8.5.0)(tsx@4.19.2)(typescript@5.7.3)(yaml@2.7.0)
+
   packages/plugin-0g:
     dependencies:
       '@0glabs/0g-ts-sdk':
@@ -1871,6 +1899,22 @@ importers:
       whatwg-url:
         specifier: 7.1.0
         version: 7.1.0
+
+  packages/plugin-game-lines:
+    dependencies:
+      '@elizaos/core':
+        specifier: workspace:*
+        version: link:../core
+      '@elizaos/game-lines-provider':
+        specifier: workspace:*
+        version: link:../game-lines-provider
+      axios:
+        specifier: ^1.6.7
+        version: 1.7.9(debug@4.4.0)
+    devDependencies:
+      tsup:
+        specifier: ^8.0.0
+        version: 8.3.5(@swc/core@1.10.7(@swc/helpers@0.5.15))(jiti@2.4.2)(postcss@8.5.0)(tsx@4.19.2)(typescript@5.7.3)(yaml@2.7.0)
 
   packages/plugin-genlayer:
     dependencies:
@@ -13099,9 +13143,17 @@ packages:
   dataloader@2.2.3:
     resolution: {integrity: sha512-y2krtASINtPFS1rSDjacrFgn1dcUuoREVabwlOGOe4SdxenREqwjwjElAdwvbGM7kgZz9a3KVicWR7vcz8rnzA==}
 
+  date-fns-tz@2.0.1:
+    resolution: {integrity: sha512-fJCG3Pwx8HUoLhkepdsP7Z5RsucUi+ZBOxyM5d0ZZ6c4SdYustq0VMmOu6Wf7bli+yS/Jwp91TOCqn9jMcVrUA==}
+    peerDependencies:
+      date-fns: 2.x
+
   date-fns@2.30.0:
     resolution: {integrity: sha512-fnULvOpxnC5/Vg3NCiWelDsLiUc9bRwAPs/+LfTLNvetFCtCTN+yQz15C/fs4AwX1R9K5GLtLfn8QW+dWisaAw==}
     engines: {node: '>=0.11'}
+
+  date-fns@3.6.0:
+    resolution: {integrity: sha512-fRHTG8g/Gif+kSh50gaGEdToemgfj74aRX3swtiouboip5JDLAyDE9F11nHMIcvOaXeOC6D7SpNhi7uFyB7Uww==}
 
   dateformat@3.0.3:
     resolution: {integrity: sha512-jyCETtSl3VMZMWeRo7iY1FL19ges1t55hMo5yaam4Jrsm5EPL89UQkoQRyiI+Yf4k8r2ZpdngkV8hr1lIdjb3Q==}
@@ -38662,9 +38714,15 @@ snapshots:
 
   dataloader@2.2.3: {}
 
+  date-fns-tz@2.0.1(date-fns@3.6.0):
+    dependencies:
+      date-fns: 3.6.0
+
   date-fns@2.30.0:
     dependencies:
       '@babel/runtime': 7.26.0
+
+  date-fns@3.6.0: {}
 
   dateformat@3.0.3: {}
 

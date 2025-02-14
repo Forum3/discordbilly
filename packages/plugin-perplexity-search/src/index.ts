@@ -99,7 +99,7 @@ const perplexitySearch: Action = {
                             content: `Rewrite this search query incorporating context: "${message.content.text}"`,
                         },
                     ],
-                    model: "sonar",
+                    model: "sonar-pro",
                     temperature: 0.1,
                     max_tokens: 100,
                 })

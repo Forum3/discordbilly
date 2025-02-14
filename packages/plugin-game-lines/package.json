@@ -1,0 +1,17 @@
+{
+  "name": "@elizaos/plugin-game-lines",
+  "version": "0.1.0",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "dependencies": {
+    "@elizaos/core": "workspace:*",
+    "@elizaos/game-lines-provider": "workspace:*",
+    "axios": "^1.6.7"
+  },
+  "scripts": {
+    "build": "tsup src/index.ts --format cjs,esm --dts"
+  },
+  "devDependencies": {
+    "tsup": "^8.0.0"
+  }
+}

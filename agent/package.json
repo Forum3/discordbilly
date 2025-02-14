@@ -58,6 +58,8 @@
         "@elizaos/plugin-flow": "workspace:*",
         "@elizaos/plugin-fuel": "workspace:*",
         "@elizaos/plugin-genlayer": "workspace:*",
+        "@elizaos/plugin-game-lines": "workspace:*",
+        "@elizaos/game-lines-provider": "workspace:*",
         "@elizaos/plugin-getbets": "workspace:*",
         "@elizaos/plugin-get-games": "workspace:*",
         "@elizaos/plugin-giphy": "workspace:*",

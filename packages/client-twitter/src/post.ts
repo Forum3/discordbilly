@@ -71,7 +71,7 @@ Guidelines:
   - Promotional/marketing unless directly relevant
 
 Actions (respond only with tags):
-[LIKE] - Perfect topic match AND aligns with character (9.8/10)
+[LIKE] - Perfect topic match AND aligns with character (7/10)
 [RETWEET] - Exceptional content that embodies character's expertise (9.5/10)
 [QUOTE] - Can add substantial domain expertise (9.5/10)
 [REPLY] - Can contribute meaningful, expert-level insight (6/10)
@@ -182,6 +182,7 @@ export class TwitterPostClient {
     private lastActionType: "post" | "retweet" | "quote" | null = null;
     private lastActionTime: number = 0;
     private readonly ACTION_INTERVAL = 15 * 60 * 1000; // 15 minutes in milliseconds
+    private cooldownLogged: boolean = false;
 
     constructor(client: ClientBase, runtime: IAgentRuntime) {
         this.client = client;
@@ -1353,12 +1354,19 @@ export class TwitterPostClient {
         // Check cooldown only for non-reply actions
         if (
             this.lastActionTime &&
-            now - this.lastActionTime < this.ACTION_INTERVAL
+            now - this.lastActionTime < this.ACTION_INTERVAL &&
+            !this.cooldownLogged // Add check for cooldown logging
         ) {
             elizaLogger.log(
                 `Action cooldown in effect. Another action was performed recently.`
             );
+            this.cooldownLogged = true; // Set flag after logging
             return false;
+        }
+
+        // Reset cooldown logging flag when cooldown period is over
+        if (now - this.lastActionTime >= this.ACTION_INTERVAL) {
+            this.cooldownLogged = false;
         }
 
         this.lastActionTime = now;
