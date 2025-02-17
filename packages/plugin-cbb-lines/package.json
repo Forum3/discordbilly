@@ -1,0 +1,24 @@
+{
+  "name": "@elizaos/plugin-cbb-lines",
+  "version": "0.1.0",
+  "description": "Plugin for monitoring CBB lines and detecting significant movements",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "type": "module",
+  "scripts": {
+    "build": "tsup",
+    "dev": "tsup --watch",
+    "clean": "rm -rf dist",
+    "lint": "eslint src --ext .ts",
+    "test": "jest"
+  },
+  "dependencies": {
+    "@elizaos/core": "workspace:*",
+    "@elizaos/cbb-lines-provider": "workspace:*",
+    "axios": "^1.6.7"
+  },
+  "devDependencies": {
+    "tsup": "^7.2.0",
+    "typescript": "^5.0.0"
+  }
+}

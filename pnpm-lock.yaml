@@ -136,6 +136,9 @@ importers:
       '@elizaos/adapter-supabase':
         specifier: workspace:*
         version: link:../packages/adapter-supabase
+      '@elizaos/cbb-lines-provider':
+        specifier: workspace:*
+        version: link:../packages/cbb-lines-provider
       '@elizaos/client-auto':
         specifier: workspace:*
         version: link:../packages/client-auto
@@ -208,6 +211,9 @@ importers:
       '@elizaos/plugin-bootstrap':
         specifier: workspace:*
         version: link:../packages/plugin-bootstrap
+      '@elizaos/plugin-cbb-lines':
+        specifier: workspace:*
+        version: link:../packages/plugin-cbb-lines
       '@elizaos/plugin-coinbase':
         specifier: workspace:*
         version: link:../packages/plugin-coinbase
@@ -735,6 +741,28 @@ importers:
     devDependencies:
       tsup:
         specifier: 8.3.5
+        version: 8.3.5(@swc/core@1.10.7(@swc/helpers@0.5.15))(jiti@2.4.2)(postcss@8.5.0)(tsx@4.19.2)(typescript@5.7.3)(yaml@2.7.0)
+
+  packages/cbb-lines-provider:
+    dependencies:
+      '@elizaos/core':
+        specifier: workspace:*
+        version: link:../core
+      axios:
+        specifier: ^1.6.7
+        version: 1.7.9(debug@4.4.0)
+      date-fns:
+        specifier: ^3.3.1
+        version: 3.6.0
+      dotenv:
+        specifier: ^16.4.1
+        version: 16.4.7
+      postgres:
+        specifier: ^3.4.3
+        version: 3.4.5
+    devDependencies:
+      tsup:
+        specifier: ^8.0.0
         version: 8.3.5(@swc/core@1.10.7(@swc/helpers@0.5.15))(jiti@2.4.2)(postcss@8.5.0)(tsx@4.19.2)(typescript@5.7.3)(yaml@2.7.0)
 
   packages/client-auto:
@@ -1270,6 +1298,9 @@ importers:
       date-fns:
         specifier: ^3.3.1
         version: 3.6.0
+      postgres:
+        specifier: ^3.4.3
+        version: 3.4.5
     devDependencies:
       tsup:
         specifier: ^8.0.0
@@ -1677,6 +1708,22 @@ importers:
       whatwg-url:
         specifier: 7.1.0
         version: 7.1.0
+
+  packages/plugin-cbb-lines:
+    dependencies:
+      '@elizaos/cbb-lines-provider':
+        specifier: workspace:*
+        version: link:../cbb-lines-provider
+      '@elizaos/core':
+        specifier: workspace:*
+        version: link:../core
+      axios:
+        specifier: ^1.6.7
+        version: 1.7.9(debug@4.4.0)
+    devDependencies:
+      tsup:
+        specifier: ^8.0.0
+        version: 8.3.5(@swc/core@1.10.7(@swc/helpers@0.5.15))(jiti@2.4.2)(postcss@8.5.0)(tsx@4.19.2)(typescript@5.7.3)(yaml@2.7.0)
 
   packages/plugin-coinbase:
     dependencies:
@@ -16626,6 +16673,7 @@ packages:
 
   lodash.isequal@4.5.0:
     resolution: {integrity: sha512-pDo3lu8Jhfjqls6GkMgpahsF9kCyayhgykjyLMNFTKWrpVdAQtYyB4muAMWozBB4ig/dtWAmsMxLEI8wuz+DYQ==}
+    deprecated: This package is deprecated. Use require('node:util').isDeepStrictEqual instead.
 
   lodash.isfunction@3.0.9:
     resolution: {integrity: sha512-AirXNj15uRIMMPihnkInB4i3NHeb4iBtNg9WRWuK2o31S+ePwwNmDPaTL3o7dTJ+VXNZim7rFs4rxN4YU1oUJw==}
