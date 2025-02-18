@@ -1,0 +1,24 @@
+{
+    "name": "@elizaos/plugin-bored-shitposter",
+    "version": "0.1.0",
+    "description": "Plugin that generates sports shitposts when bored",
+    "main": "dist/index.js",
+    "types": "dist/index.d.ts",
+    "type": "module",
+    "scripts": {
+        "build": "tsup",
+        "dev": "tsup --watch",
+        "clean": "rm -rf dist",
+        "lint": "eslint src --ext .ts",
+        "test": "jest"
+    },
+    "dependencies": {
+        "@elizaos/core": "workspace:*",
+        "@elizaos/plugin-bootstrap": "workspace:*",
+        "@elizaos/plugin-get-sports": "workspace:*"
+    },
+    "devDependencies": {
+        "tsup": "^7.2.0",
+        "typescript": "^5.0.0"
+    }
+}

@@ -25,6 +25,14 @@ const initializePostgres = () => {
 
 const sql = initializePostgres();
 
+// Add clear cache function
+const clearCache = () => {
+    gameLinesCache = [];
+    lastPollTime = 0;
+    Object.keys(gameHistoryCache).forEach(key => delete gameHistoryCache[key]);
+    elizaLogger.info("[CBBLinesProvider] Cache cleared");
+};
+
 // Initialize database table
 const initializeDatabase = async () => {
     if (!sql) {
@@ -50,6 +58,10 @@ const initializeDatabase = async () => {
         `;
         elizaLogger.info("[CBBLinesProvider] Database table initialized successfully");
 
+        // Clear cache only during initial setup
+        clearCache();
+        elizaLogger.info("[CBBLinesProvider] Cache cleared during initialization");
+
         // Verify table exists
         const tableCheck = await sql`
             SELECT EXISTS (
@@ -71,7 +83,7 @@ const initializeDatabase = async () => {
     }
 };
 
-// Call initialization when module loads
+// Initialize database
 initializeDatabase().catch(error => {
     elizaLogger.error("[CBBLinesProvider] Failed to initialize database:", error);
     if (error instanceof Error) {
@@ -216,6 +228,8 @@ let lastGameLinesTimestamp = "";
 let gameLinesCache: GameLine[] = [];
 let lastPollTime = 0;
 const POLL_INTERVAL = 30 * 1000; // 30 seconds
+const MOVEMENT_BASELINE_HOURS = 4; // Only keep movements from last 4 hours
+const CACHE_CLEANUP_INTERVAL = 5 * 60 * 1000; // 5 minutes
 
 // Track line movements
 const lineMovements: Record<string, BetData[]> = {};
@@ -269,13 +283,35 @@ interface GameHistoryCache {
 const gameHistoryCache: GameHistoryCache = {};
 const MOVEMENT_THRESHOLDS = {
     lines: {
-        [GameBetType.Spread]: 0.5,  // More sensitive to catch steam moves
-        [GameBetType.Total]: 0.5,
-        [GameBetType.TeamTotal]: 0.5,
+        [GameBetType.Spread]: 1,  // Full point for spread moves
+        [GameBetType.Total]: 1.5,   // Higher threshold for totals
+        [GameBetType.TeamTotal]: 1.5,
     },
     prices: {
-        cents: 5, // More sensitive to catch steam moves
+        cents: 10, // More sensitive to catch steam moves
     },
+};
+
+// Add cleanup function
+const cleanupOldMovements = () => {
+    const cutoffTime = new Date(Date.now() - MOVEMENT_BASELINE_HOURS * 60 * 60 * 1000);
+    elizaLogger.debug(`[CBBLinesProvider] Cleaning up movements older than ${cutoffTime.toISOString()}`);
+
+    Object.keys(gameHistoryCache).forEach(eventId => {
+        const eventData = gameHistoryCache[eventId];
+        Object.keys(eventData.betTypes).forEach(betTypeId => {
+            const originalLength = eventData.betTypes[betTypeId].lineMovements.length;
+            // Filter out old movements
+            eventData.betTypes[betTypeId].lineMovements =
+                eventData.betTypes[betTypeId].lineMovements.filter(move =>
+                    new Date(move.timestamp) > cutoffTime
+                );
+            const newLength = eventData.betTypes[betTypeId].lineMovements.length;
+            if (originalLength !== newLength) {
+                elizaLogger.debug(`[CBBLinesProvider] Cleaned up ${originalLength - newLength} old movements for ${eventData.eventName} ${betTypeId}`);
+            }
+        });
+    });
 };
 
 const trackGameLineMovement = (line: GameLine) => {
@@ -301,24 +337,30 @@ const trackGameLineMovement = (line: GameLine) => {
         };
     }
 
-    if (!gameHistoryCache[eventKey].betTypes[line.betTypeId]) {
+    // For spreads, we need to track each side separately
+    const betTypeKey = line.betTypeId === GameBetType.Spread
+        ? `${line.betTypeId}_${line.side}`
+        : line.betTypeId;
+
+    if (!gameHistoryCache[eventKey].betTypes[betTypeKey]) {
         console.log("[CBBLinesProvider] Creating new bet type for event:", {
             eventId: eventKey,
-            betType: GAME_BET_TYPE_LABELS[line.betTypeId]
+            betType: GAME_BET_TYPE_LABELS[line.betTypeId],
+            side: line.side
         });
 
-        gameHistoryCache[eventKey].betTypes[line.betTypeId] = {
+        gameHistoryCache[eventKey].betTypes[betTypeKey] = {
             lineMovements: [],
         };
     }
 
-    const movements = gameHistoryCache[eventKey].betTypes[line.betTypeId].lineMovements;
+    const movements = gameHistoryCache[eventKey].betTypes[betTypeKey].lineMovements;
 
-    // Create new movement
+    // Create new movement with our own timestamp
     const newMovement = {
         points: line.points || 0,
         odds: line.odds || 0,
-        timestamp: line.modifiedOn || new Date().toISOString(),
+        timestamp: new Date().toISOString(), // Use our polling time instead of line.modifiedOn
         sportsbookId: line.sportsbookId || 0,
     };
 
@@ -326,8 +368,7 @@ const trackGameLineMovement = (line: GameLine) => {
     const movementExists = movements.some(m =>
         m.points === newMovement.points &&
         m.odds === newMovement.odds &&
-        m.sportsbookId === newMovement.sportsbookId &&
-        m.timestamp === newMovement.timestamp
+        m.sportsbookId === newMovement.sportsbookId
     );
 
     if (!movementExists) {
@@ -335,6 +376,7 @@ const trackGameLineMovement = (line: GameLine) => {
             eventId: eventKey,
             eventName: line.eventName,
             betType: GAME_BET_TYPE_LABELS[line.betTypeId],
+            side: line.side,
             movement: {
                 ...newMovement,
                 sportsbook: SPORTSBOOK_NAMES[line.sportsbookId || 0] || 'Unknown'
@@ -352,6 +394,7 @@ const trackGameLineMovement = (line: GameLine) => {
             eventId: eventKey,
             eventName: line.eventName,
             betType: GAME_BET_TYPE_LABELS[line.betTypeId],
+            side: line.side,
             movements: movements.map(m => ({
                 points: m.points,
                 odds: m.odds,
@@ -493,7 +536,7 @@ const CBB_TEAM_NAMES: { [key: string]: string[] } = {
     "MISSOURI": ["missouri", "tigers", "mizzou"],
 };
 
-// Add date handling functions
+// Add robust date handling functions
 const getEstDate = (): Date => {
     const now = new Date();
     return new Date(now.toLocaleString("en-US", { timeZone: "America/New_York" }));
@@ -504,8 +547,35 @@ const getEstDateString = (): string => {
 };
 
 const getEstDateFromUtc = (utcDateStr: string): string => {
-    const date = new Date(utcDateStr);
-    return format(date, "yyyy-MM-dd h:mm a 'ET'");
+    const utcDate = new Date(utcDateStr);
+    const estDate = new Date(utcDate.toLocaleString("en-US", { timeZone: "America/New_York" }));
+    // If it's before 6 AM EST, consider it part of the previous day
+    if (estDate.getHours() < 6) {
+        estDate.setDate(estDate.getDate() - 1);
+    }
+    return format(estDate, "yyyy-MM-dd");
+};
+
+const isGameToday = (eventStart: string): boolean => {
+    const todayEst = getEstDateString();
+    const eventDateEst = getEstDateFromUtc(eventStart);
+    return eventDateEst === todayEst;
+};
+
+// Synchronous function to check if we need to poll
+const shouldPollForUpdates = (): boolean => {
+    return Date.now() - lastPollTime >= POLL_INTERVAL;
+};
+
+const pollForGameLinesUpdates = async (): Promise<void> => {
+    if (shouldPollForUpdates()) {
+        console.log("[CBBLinesProvider] Polling for updates...");
+        gameLinesCache = await getGameLinesData();
+        lastPollTime = Date.now();
+        console.log(
+            `[CBBLinesProvider] Cache updated with ${gameLinesCache.length} lines`
+        );
+    }
 };
 
 // Update the getGameLinesData function
@@ -528,28 +598,21 @@ const getGameLinesData = async (): Promise<GameLine[]> => {
 
         console.log(`[CBBLinesProvider] Found ${cbbEvents.length} CBB events`);
 
-        // Get today's date in EST
-        const now = new Date(new Date().toLocaleString("en-US", { timeZone: "America/New_York" }));
-        const todayStr = now.toDateString();
+        const now = getEstDate();
 
         for (const event of cbbEvents) {
-            // Convert event time to EST and check if it's today
-            const eventDate = new Date(event.eventStart);
-            const estDate = new Date(eventDate.toLocaleString("en-US", { timeZone: "America/New_York" }));
-
-            // If game is before 6 AM EST next day, consider it today's game
-            if (estDate.getHours() < 6) {
-                estDate.setDate(estDate.getDate() - 1);
-            }
-
             // Skip if not today's game
-            if (estDate.toDateString() !== todayStr) {
+            if (!isGameToday(event.eventStart)) {
                 continue;
             }
 
+            // Convert event time to EST for start time comparison
+            const eventDate = new Date(event.eventStart);
+            const estEventDate = new Date(eventDate.toLocaleString("en-US", { timeZone: "America/New_York" }));
+
             // Skip if game has already started
-            if (estDate <= now) {
-                console.log(`[CBBLinesProvider] Skipping started game: ${event.eventName} (started at ${estDate.toLocaleTimeString()})`);
+            if (estEventDate <= now) {
+                console.log(`[CBBLinesProvider] Skipping started game: ${event.eventName} (started at ${estEventDate.toLocaleTimeString()})`);
                 continue;
             }
 
@@ -572,11 +635,21 @@ const getGameLinesData = async (): Promise<GameLine[]> => {
             // Process each market line
             Object.entries(event.gameOddsMarketSourcesLines || {}).forEach(
                 ([marketKey, marketValue]) => {
+                    // Skip if the market key doesn't match our expected format
+                    if (!marketKey.includes(":ms")) {
+                        return;
+                    }
+
                     const [sideInfo, marketSourceInfo] = marketKey.split(":");
                     const sideIndex = parseInt(sideInfo.replace("si", ""));
                     const marketSourceId = parseInt(
                         marketSourceInfo.replace("ms", "").split(":")[0]
                     );
+
+                    // Skip if we couldn't parse the market source ID
+                    if (isNaN(marketSourceId)) {
+                        return;
+                    }
 
                     // Process each bet type
                     Object.entries(marketValue || {}).forEach(([betKey, line]) => {
@@ -585,40 +658,41 @@ const getGameLinesData = async (): Promise<GameLine[]> => {
                         // Only process specified bet types
                         if (![1, 2, 3, 4].includes(betTypeId)) return;
 
+                        // Skip invalid or live lines
+                        if (!line || line.statusId === StatusId.Live) {
+                            return;
+                        }
+
                         // Get the appropriate label for this bet type and side
                         const optionLabel = getBetOptionLabel(betTypeId, sideIndex, homeTeamName, awayTeamName);
 
-                        // Create GameLine object for each valid line
-                        if (line && line.statusId !== StatusId.Live) {
-                            const side = sideIndex === SideIndex.HomeOrUnder ? "home/under" : "away/over";
-                            let points = line.points;
+                        const side = sideIndex === SideIndex.HomeOrUnder ? "home/under" : "away/over";
+                        let points = line.points;
 
-                            // For spreads, adjust the points based on side
-                            if (betTypeId === GameBetType.Spread && points !== null && points !== undefined) {
-                                // If it's a spread, the points should be positive for underdogs and negative for favorites
-                                points = side === "home/under" ? -Math.abs(points) : Math.abs(points);
-                            }
-
-                            const gameLine: GameLine = {
-                                eventId: event.eventId,
-                                eventStart: event.eventStart,
-                                eventName: `${awayTeamName} @ ${homeTeamName}`,
-                                homeTeam: homeTeamName,
-                                awayTeam: awayTeamName,
-                                sportsbookId: marketSourceId,
-                                betTypeId,
-                                points,
-                                odds: line.americanPrice,
-                                modifiedOn: line.modifiedOn,
-                                option: optionLabel,
-                                side,
-                            };
-
-                            // Track movement for analysis
-                            trackGameLineMovement(gameLine);
-
-                            gameLines.push(gameLine);
+                        // For spreads, adjust the points based on side
+                        if (betTypeId === GameBetType.Spread && points !== null && points !== undefined) {
+                            points = side === "home/under" ? -Math.abs(points) : Math.abs(points);
                         }
+
+                        const gameLine: GameLine = {
+                            eventId: event.eventId,
+                            eventStart: event.eventStart,
+                            eventName: `${awayTeamName} @ ${homeTeamName}`,
+                            homeTeam: homeTeamName,
+                            awayTeam: awayTeamName,
+                            sportsbookId: marketSourceId,
+                            betTypeId,
+                            points,
+                            odds: line.americanPrice,
+                            modifiedOn: line.modifiedOn,
+                            option: optionLabel,
+                            side,
+                        };
+
+                        // Track movement for analysis
+                        trackGameLineMovement(gameLine);
+
+                        gameLines.push(gameLine);
                     });
                 }
             );
@@ -709,17 +783,6 @@ const saveGameHistoryToDb = async () => {
     }
 };
 
-const pollForGameLinesUpdates = async (): Promise<void> => {
-    if (Date.now() - lastPollTime >= POLL_INTERVAL) {
-        console.log("[CBBLinesProvider] Polling for updates...");
-        gameLinesCache = await getGameLinesData();
-        lastPollTime = Date.now();
-        console.log(
-            `[CBBLinesProvider] Cache updated with ${gameLinesCache.length} lines`
-        );
-    }
-};
-
 const filterGameLinesByTeam = (
     lines: GameLine[],
     teamQuery: string
@@ -784,10 +847,9 @@ const formatGameLines = (lines: GameLine[]): string => {
                 let odds = "";
 
                 if (line.betTypeId === GameBetType.Spread) {
-                    // For spreads, show the points with proper sign based on side
+                    // Points are already adjusted in getGameLinesData, just format them
                     const pointValue = line.points || 0;
-                    const sign = line.side === "home/under" ? "-" : "+";
-                    points = ` ${sign}${Math.abs(pointValue)}`;
+                    points = ` ${pointValue > 0 ? "+" : ""}${pointValue}`;
                 } else if (line.points) {
                     points = ` ${line.points}`;
                 }
@@ -796,7 +858,9 @@ const formatGameLines = (lines: GameLine[]): string => {
                     odds = ` (${line.odds > 0 ? "+" : ""}${line.odds})`;
                 }
 
-                output += `  ${sportsbook}: ${line.option}${points}${odds}\n`;
+                // For spreads, don't show the team name since it's in the game name
+                const displayText = line.betTypeId === GameBetType.Spread ? "" : `${line.option} `;
+                output += `  ${sportsbook}: ${displayText}${points}${odds}\n`;
             });
         });
 
@@ -1142,13 +1206,26 @@ export const cbbLinesProvider = {
                 console.log("[CBBLinesProvider] Cache is empty, initializing...");
                 gameLinesCache = await getGameLinesData();
                 lastPollTime = Date.now();
+            } else if (shouldPollForUpdates()) {
+                // Only poll if interval has passed
+                await pollForGameLinesUpdates();
             }
-
-            // Poll for updates if needed
-            await pollForGameLinesUpdates();
 
             // For automated checks, return raw line movements
             if (isAutomatedCheck) {
+                elizaLogger.info("[CBBLinesProvider] Checking cache for Duke/Virginia game");
+                Object.entries(gameHistoryCache).forEach(([eventId, data]) => {
+                    if (data.eventName.includes("Duke") || data.eventName.includes("Virginia")) {
+                        elizaLogger.info(`[CBBLinesProvider] Found game: ${data.eventName}`);
+                        Object.entries(data.betTypes).forEach(([betTypeId, typeData]) => {
+                            elizaLogger.info(`[CBBLinesProvider] Bet type ${GAME_BET_TYPE_LABELS[Number(betTypeId)]}:`);
+                            typeData.lineMovements.forEach(move => {
+                                elizaLogger.info(`[CBBLinesProvider] - ${new Date(move.timestamp).toLocaleTimeString()}: ${move.points} (${move.odds}) from ${SPORTSBOOK_NAMES[move.sportsbookId]}`);
+                            });
+                        });
+                    }
+                });
+
                 const movements = Object.entries(gameHistoryCache)
                     .map(([eventId, data]) => {
                         const betTypes = Object.entries(data.betTypes)
@@ -1170,9 +1247,9 @@ export const cbbLinesProvider = {
                 return movements || "No movements tracked";
             }
 
-            // For user queries, continue with normal filtering...
+            // For user queries, use cached data
             let lines = gameLinesCache;
-            console.log(`[CBBLinesProvider] Starting with ${lines.length} total lines`);
+            console.log(`[CBBLinesProvider] Using cached data with ${lines.length} total lines`);
 
             // Check if query is about line movements
             if (queryText.toLowerCase().includes("moved") ||
@@ -1241,3 +1318,6 @@ export const cbbLinesProvider = {
         }
     },
 };
+
+// Start cleanup interval when provider initializes
+setInterval(cleanupOldMovements, CACHE_CLEANUP_INTERVAL);
