@@ -93,17 +93,13 @@ initializeDatabase().catch(error => {
 
 // Define the bet types we care about for full game lines
 enum GameBetType {
-    Moneyline = 1,
     Spread = 2,
     Total = 3,
-    TeamTotal = 4,
 }
 
 const GAME_BET_TYPE_LABELS: { [key in GameBetType]: string } = {
-    [GameBetType.Moneyline]: "Moneyline",
     [GameBetType.Spread]: "Spread",
     [GameBetType.Total]: "Total",
-    [GameBetType.TeamTotal]: "Team Total",
 };
 
 const SPORTSBOOK_NAMES: { [key: number]: string } = {
@@ -227,9 +223,14 @@ interface MarketLines {
 let lastGameLinesTimestamp = "";
 let gameLinesCache: GameLine[] = [];
 let lastPollTime = 0;
-const POLL_INTERVAL = 30 * 1000; // 30 seconds
+const POLL_INTERVAL = 2 * 60 * 1000; // 2 minutes
 const MOVEMENT_BASELINE_HOURS = 4; // Only keep movements from last 4 hours
 const CACHE_CLEANUP_INTERVAL = 5 * 60 * 1000; // 5 minutes
+
+// Add request caching
+let lastApiResponse: any = null;
+let lastApiCallTime = 0;
+const API_CACHE_DURATION = 30 * 1000; // Cache API response for 30 seconds
 
 // Track line movements
 const lineMovements: Record<string, BetData[]> = {};
@@ -285,7 +286,6 @@ const MOVEMENT_THRESHOLDS = {
     lines: {
         [GameBetType.Spread]: 1,  // Full point for spread moves
         [GameBetType.Total]: 1.5,   // Higher threshold for totals
-        [GameBetType.TeamTotal]: 1.5,
     },
     prices: {
         cents: 10, // More sensitive to catch steam moves
@@ -578,9 +578,16 @@ const pollForGameLinesUpdates = async (): Promise<void> => {
     }
 };
 
-// Update the getGameLinesData function
+// Update getGameLinesData to handle async processGameLines
 const getGameLinesData = async (): Promise<GameLine[]> => {
     try {
+        const now = Date.now();
+        // Use cached response if available and recent
+        if (lastApiResponse && (now - lastApiCallTime) < API_CACHE_DURATION) {
+            console.log("[CBBLinesProvider] Using cached API response");
+            return await processGameLines(lastApiResponse);
+        }
+
         console.log("[CBBLinesProvider] Fetching game lines from Unabated API...");
         const response = await axios.get(
             "https://partner-api.unabated.com/api/markets/gameOdds",
@@ -591,127 +598,11 @@ const getGameLinesData = async (): Promise<GameLine[]> => {
             }
         );
 
-        const data = response.data;
-        const cbbKey = "lg4:pt1:pregame"; // College Basketball key
-        const cbbEvents = data.gameOddsEvents?.[cbbKey] || [];
-        const gameLines: GameLine[] = [];
+        // Cache the response
+        lastApiResponse = response.data;
+        lastApiCallTime = now;
 
-        console.log(`[CBBLinesProvider] Found ${cbbEvents.length} CBB events`);
-
-        const now = getEstDate();
-
-        for (const event of cbbEvents) {
-            // Skip if not today's game
-            if (!isGameToday(event.eventStart)) {
-                continue;
-            }
-
-            // Convert event time to EST for start time comparison
-            const eventDate = new Date(event.eventStart);
-            const estEventDate = new Date(eventDate.toLocaleString("en-US", { timeZone: "America/New_York" }));
-
-            // Skip if game has already started
-            if (estEventDate <= now) {
-                console.log(`[CBBLinesProvider] Skipping started game: ${event.eventName} (started at ${estEventDate.toLocaleTimeString()})`);
-                continue;
-            }
-
-            const eventTeams = event.eventTeams || {};
-            const homeTeamData = eventTeams["1"];
-            const awayTeamData = eventTeams["0"];
-
-            // Get team names from the teams section of the response
-            const homeTeamName = data.teams?.[homeTeamData?.id]?.name;
-            const awayTeamName = data.teams?.[awayTeamData?.id]?.name;
-
-            if (!homeTeamName || !awayTeamName) {
-                console.log(`[CBBLinesProvider] Missing team names for event ${event.eventId}:`, {
-                    homeTeam: homeTeamData,
-                    awayTeam: awayTeamData
-                });
-                continue;
-            }
-
-            // Process each market line
-            Object.entries(event.gameOddsMarketSourcesLines || {}).forEach(
-                ([marketKey, marketValue]) => {
-                    // Skip if the market key doesn't match our expected format
-                    if (!marketKey.includes(":ms")) {
-                        return;
-                    }
-
-                    const [sideInfo, marketSourceInfo] = marketKey.split(":");
-                    const sideIndex = parseInt(sideInfo.replace("si", ""));
-                    const marketSourceId = parseInt(
-                        marketSourceInfo.replace("ms", "").split(":")[0]
-                    );
-
-                    // Skip if we couldn't parse the market source ID
-                    if (isNaN(marketSourceId)) {
-                        return;
-                    }
-
-                    // Process each bet type
-                    Object.entries(marketValue || {}).forEach(([betKey, line]) => {
-                        const betTypeId = parseInt(betKey.replace("bt", ""));
-
-                        // Only process specified bet types
-                        if (![1, 2, 3, 4].includes(betTypeId)) return;
-
-                        // Skip invalid or live lines
-                        if (!line || line.statusId === StatusId.Live) {
-                            return;
-                        }
-
-                        // Get the appropriate label for this bet type and side
-                        const optionLabel = getBetOptionLabel(betTypeId, sideIndex, homeTeamName, awayTeamName);
-
-                        const side = sideIndex === SideIndex.HomeOrUnder ? "home/under" : "away/over";
-                        let points = line.points;
-
-                        // For spreads, adjust the points based on side
-                        if (betTypeId === GameBetType.Spread && points !== null && points !== undefined) {
-                            points = side === "home/under" ? -Math.abs(points) : Math.abs(points);
-                        }
-
-                        const gameLine: GameLine = {
-                            eventId: event.eventId,
-                            eventStart: event.eventStart,
-                            eventName: `${awayTeamName} @ ${homeTeamName}`,
-                            homeTeam: homeTeamName,
-                            awayTeam: awayTeamName,
-                            sportsbookId: marketSourceId,
-                            betTypeId,
-                            points,
-                            odds: line.americanPrice,
-                            modifiedOn: line.modifiedOn,
-                            option: optionLabel,
-                            side,
-                        };
-
-                        // Track movement for analysis
-                        trackGameLineMovement(gameLine);
-
-                        gameLines.push(gameLine);
-                    });
-                }
-            );
-        }
-
-        console.log(`[CBBLinesProvider] Processed ${gameLines.length} game lines`);
-
-        // Update cache
-        gameLinesCache = gameLines;
-        lastPollTime = Date.now();
-
-        // Try to save to database but don't let it block or crash
-        try {
-            await saveGameHistoryToDb();
-        } catch (error) {
-            elizaLogger.error("[CBBLinesProvider] Database save failed but continuing:", error);
-        }
-
-        return gameLines;
+        return await processGameLines(response.data);
     } catch (error) {
         console.error("[CBBLinesProvider] Error fetching game lines:", error);
         if (axios.isAxiosError(error)) {
@@ -724,17 +615,136 @@ const getGameLinesData = async (): Promise<GameLine[]> => {
     }
 };
 
-// Helper function to get bet option label
+// Update processGameLines to be async
+const processGameLines = async (data: any): Promise<GameLine[]> => {
+    const cbbKey = "lg4:pt1:pregame";
+    const cbbEvents = data.gameOddsEvents?.[cbbKey] || [];
+    const gameLines: GameLine[] = [];
+
+    console.log(`[CBBLinesProvider] Found ${cbbEvents.length} CBB events`);
+    const now = getEstDate();
+
+    for (const event of cbbEvents) {
+        // Skip if not today's game
+        if (!isGameToday(event.eventStart)) {
+            continue;
+        }
+
+        // Convert event time to EST for start time comparison
+        const eventDate = new Date(event.eventStart);
+        const estEventDate = new Date(eventDate.toLocaleString("en-US", { timeZone: "America/New_York" }));
+
+        // Skip if game has already started
+        if (estEventDate <= now) {
+            console.log(`[CBBLinesProvider] Skipping started game: ${event.eventName} (started at ${estEventDate.toLocaleTimeString()})`);
+            continue;
+        }
+
+        const eventTeams = event.eventTeams || {};
+        const homeTeamData = eventTeams["1"];
+        const awayTeamData = eventTeams["0"];
+
+        // Get team names from the teams section of the response
+        const homeTeamName = data.teams?.[homeTeamData?.id]?.name;
+        const awayTeamName = data.teams?.[awayTeamData?.id]?.name;
+
+        if (!homeTeamName || !awayTeamName) {
+            console.log(`[CBBLinesProvider] Missing team names for event ${event.eventId}:`, {
+                homeTeam: homeTeamData,
+                awayTeam: awayTeamData
+            });
+            continue;
+        }
+
+        // Process each market line
+        Object.entries(event.gameOddsMarketSourcesLines || {}).forEach(
+            ([marketKey, marketValue]) => {
+                // Skip if the market key doesn't match our expected format
+                if (!marketKey.includes(":ms")) {
+                    return;
+                }
+
+                const [sideInfo, marketSourceInfo] = marketKey.split(":");
+                const sideIndex = parseInt(sideInfo.replace("si", ""));
+                const marketSourceId = parseInt(
+                    marketSourceInfo.replace("ms", "").split(":")[0]
+                );
+
+                // Skip if we couldn't parse the market source ID
+                if (isNaN(marketSourceId)) {
+                    return;
+                }
+
+                // Process each bet type
+                Object.entries(marketValue || {}).forEach(([betKey, line]) => {
+                    const betTypeId = parseInt(betKey.replace("bt", ""));
+
+                    // Only process spreads and totals
+                    if (![GameBetType.Spread, GameBetType.Total].includes(betTypeId)) return;
+
+                    // Skip invalid or live lines
+                    if (!line || line.statusId === StatusId.Live) {
+                        return;
+                    }
+
+                    // Get the appropriate label for this bet type and side
+                    const optionLabel = getBetOptionLabel(betTypeId, sideIndex, homeTeamName, awayTeamName);
+
+                    const side = sideIndex === SideIndex.HomeOrUnder ? "home/under" : "away/over";
+                    let points = line.points;
+
+                    // For spreads, adjust the points based on side
+                    if (betTypeId === GameBetType.Spread && points !== null && points !== undefined) {
+                        points = side === "home/under" ? -Math.abs(points) : Math.abs(points);
+                    }
+
+                    const gameLine: GameLine = {
+                        eventId: event.eventId,
+                        eventStart: event.eventStart,
+                        eventName: `${awayTeamName} @ ${homeTeamName}`,
+                        homeTeam: homeTeamName,
+                        awayTeam: awayTeamName,
+                        sportsbookId: marketSourceId,
+                        betTypeId,
+                        points,
+                        odds: line.americanPrice,
+                        modifiedOn: line.modifiedOn,
+                        option: optionLabel,
+                        side,
+                    };
+
+                    // Track movement for analysis
+                    trackGameLineMovement(gameLine);
+
+                    gameLines.push(gameLine);
+                });
+            }
+        );
+    }
+
+    console.log(`[CBBLinesProvider] Processed ${gameLines.length} game lines`);
+
+    // Update cache
+    gameLinesCache = gameLines;
+    lastPollTime = Date.now();
+
+    // Try to save to database but don't let it block or crash
+    try {
+        await saveGameHistoryToDb();
+    } catch (error) {
+        elizaLogger.error("[CBBLinesProvider] Database save failed but continuing:", error);
+    }
+
+    return gameLines;
+};
+
+// Update getBetOptionLabel to only handle spreads and totals
 const getBetOptionLabel = (betTypeId: number, sideIndex: number, homeTeam: string, awayTeam: string): string => {
     switch (betTypeId) {
-        case GameBetType.Moneyline:
-            return sideIndex === SideIndex.HomeOrUnder ? homeTeam : awayTeam;
         case GameBetType.Spread:
             return sideIndex === SideIndex.HomeOrUnder ? homeTeam : awayTeam;
         case GameBetType.Total:
             return sideIndex === SideIndex.HomeOrUnder ? "Under" : "Over";
-        case GameBetType.TeamTotal:
-            return `${sideIndex === SideIndex.HomeOrUnder ? homeTeam : awayTeam} Team Total`;
         default:
             return "";
     }
@@ -797,18 +807,12 @@ const filterGameLinesByTeam = (
     });
 };
 
+// Update filterGameLinesByBetType to only handle spreads and totals
 const filterGameLinesByBetType = (
     lines: GameLine[],
     betType: GameBetType
 ): GameLine[] => {
-    return lines.filter((line) => {
-        if (betType === GameBetType.TeamTotal) {
-            return (
-                line.betTypeId === betType && line.option.includes("Team Total")
-            );
-        }
-        return line.betTypeId === betType;
-    });
+    return lines.filter((line) => line.betTypeId === betType);
 };
 
 const formatGameLines = (lines: GameLine[]): string => {
@@ -929,25 +933,10 @@ const extractTeamName = (message: string): string | null => {
     return null;
 };
 
+// Update extractBetType to only handle spreads and totals
 const extractBetType = (message: string): GameBetType | null => {
     const lower = message.toLowerCase();
     const words = lower.split(/\s+/);
-
-    // Check for team total first (most specific)
-    if (lower.includes("team total") || lower.includes("team over") || lower.includes("team under")) {
-        return GameBetType.TeamTotal;
-    }
-
-    // Check for moneyline variations
-    if (words.some(word =>
-        word === "ml" ||
-        word === "moneyline" ||
-        word === "money-line" ||
-        word === "money line" ||
-        (word === "money" && lower.includes("line"))
-    )) {
-        return GameBetType.Moneyline;
-    }
 
     // Check for total variations
     if (words.some(word =>

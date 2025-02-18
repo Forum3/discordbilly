@@ -55,8 +55,9 @@ const SPORTSBOOK_NAMES: { [key: number]: string } = {
 const SHARP_BOOKS = new Set([6, 7, 8]); // Circa, Pinnacle, Bookmaker
 const MAJOR_SPORTSBOOKS = new Set([1, 2, 4, 20, 36, 86, 91]); // DraftKings, FanDuel, BetMGM, Caesars, ESPN Bet, Fanatics, Fliff
 const MIN_SHARP_BOOKS_REQUIRED = 2;
-const CHECK_INTERVAL_MINUTES = 0.5;
+const CHECK_INTERVAL_MINUTES = 2;  // Changed to 2 minutes to match provider
 const LINE_MOVE_THRESHOLD = 1;  // Full point for spread moves
+const TOTAL_MOVE_THRESHOLD = 1.5;  // Higher threshold for totals
 const PRICE_MOVE_THRESHOLD = 10;  // 10 cents for price moves
 const STEAM_WINDOW_MINUTES = 3;
 
@@ -180,7 +181,7 @@ const getSpreadSide = (line: number): string => {
     return line < 0 ? "home/under" : "away/over";
 };
 
-// Update the template to include time window information
+// Update the template to focus on spreads and totals
 const lineMovementsTemplate = `
 TASK: Analyze line movements and identify when sharp books (Pinnacle, Circa, Bookmaker) move together against the market.
 
@@ -189,7 +190,8 @@ TASK: Analyze line movements and identify when sharp books (Pinnacle, Circa, Boo
   * NEVER alert on single sharp book movements
   * Must have at least ${MIN_SHARP_BOOKS_REQUIRED} sharp books moving to the same line
   * All sharp book moves must occur within ${STEAM_WINDOW_MINUTES} minutes of each other
-  * Movement must be ${LINE_MOVE_THRESHOLD} points or more from current market consensus
+  * For spreads: Movement must be ${LINE_MOVE_THRESHOLD} points or more from current market consensus
+  * For totals: Movement must be ${TOTAL_MOVE_THRESHOLD} points or more from current market consensus
   * Only consider movements within the last ${MOVEMENT_BASELINE_HOURS} hours
 - Track both spread and total movements:
   * For spreads:
@@ -221,7 +223,7 @@ IMPORTANT: Respond ONLY with a JSON object in the exact format shown below. Do n
             "type": "sharp",
             "details": {
                 "betType": string,  // "Spread" or "Total"
-                "side": string,     // "home/under" or "away/over" for spreads
+                "side": string,     // "home/under" or "away/over"
                 "oldLine": number,
                 "newLine": number,
                 "oldPrice": number,
@@ -235,7 +237,7 @@ IMPORTANT: Respond ONLY with a JSON object in the exact format shown below. Do n
 \`\`\`
 `;
 
-// Update isSignificantMove to consider time window
+// Update isSignificantMove to handle spreads and totals differently
 const isSignificantMove = (oldLine: number, newLine: number, betType: string, side?: string, timestamp?: string): boolean => {
     // Check if movement is within our time window
     if (timestamp) {
@@ -250,7 +252,7 @@ const isSignificantMove = (oldLine: number, newLine: number, betType: string, si
     if (betType === "Spread" && side) {
         return isSignificantSpreadMove(oldLine, newLine, side);
     } else if (betType === "Total") {
-        return Math.abs(newLine - oldLine) >= 1.5;  // Higher threshold for totals
+        return Math.abs(newLine - oldLine) >= TOTAL_MOVE_THRESHOLD;
     }
     return false;
 };
