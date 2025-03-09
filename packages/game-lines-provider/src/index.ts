@@ -349,7 +349,7 @@ const parseEventName = (eventName: string): ParsedEventName | null => {
 let lastGameLinesTimestamp = "";
 let gameLinesCache: GameLine[] = [];
 let lastPollTime = 0;
-const POLL_INTERVAL = 2 * 60 * 1000; // 2 minutes
+const POLL_INTERVAL = 45 * 60 * 1000; // 45 minutes (changed from 2 minutes)
 
 // Track line movements
 const lineMovements: Record<string, BetData[]> = {};
@@ -637,13 +637,28 @@ const getBetOptionLabel = (betTypeId: number, sideIndex: number): string => {
 };
 
 const pollForGameLinesUpdates = async (): Promise<void> => {
-    if (Date.now() - lastPollTime >= POLL_INTERVAL) {
-        console.log("[GameLinesProvider] Polling for updates...");
+    const timeSinceLastPoll = Date.now() - lastPollTime;
+    const minutesRemaining = Math.ceil((POLL_INTERVAL - timeSinceLastPoll) / (60 * 1000));
+
+    if (timeSinceLastPoll >= POLL_INTERVAL) {
+        console.log("[GameLinesProvider] Polling for updates after " + Math.floor(timeSinceLastPoll / (60 * 1000)) + " minutes...");
+
+        // Log memory before fetching
+        console.log("[GameLinesProvider] Memory before fetching:");
+        logMemoryUsage();
+
         gameLinesCache = await getGameLinesData();
         lastPollTime = Date.now();
+
+        // Log memory after fetching
+        console.log("[GameLinesProvider] Memory after fetching:");
+        logMemoryUsage();
+
         console.log(
             `[GameLinesProvider] Cache updated with ${gameLinesCache.length} lines`
         );
+    } else if (timeSinceLastPoll > 0) {
+        console.log(`[GameLinesProvider] Skipping poll, next update in ${minutesRemaining} minutes`);
     }
 };
 
@@ -837,16 +852,26 @@ export const gameLinesProvider = {
             "[GameLinesProvider] Received query:",
             message.content?.text
         );
+
+        // Log memory at start of request
+        console.log("[GameLinesProvider] Memory at start of request:");
+        logMemoryUsage();
+
         try {
+            // Only initialize cache if it's empty
             if (gameLinesCache.length === 0) {
                 console.log("[GameLinesProvider] Initializing cache");
                 gameLinesCache = await getGameLinesData();
                 lastPollTime = Date.now();
             }
-
-            pollForGameLinesUpdates().catch((error) =>
-                console.error("[GameLinesProvider] Poll error:", error)
-            );
+            // Only poll if it's been more than POLL_INTERVAL since last poll
+            else if (Date.now() - lastPollTime >= POLL_INTERVAL) {
+                await pollForGameLinesUpdates();
+            } else {
+                // Log but don't poll to avoid unnecessary memory usage
+                const minutesRemaining = Math.ceil((POLL_INTERVAL - (Date.now() - lastPollTime)) / (60 * 1000));
+                console.log(`[GameLinesProvider] Using cached data, next update in ${minutesRemaining} minutes`);
+            }
 
             let lines = gameLinesCache;
             const queryText = (message.content?.text || "").toLowerCase();
@@ -877,12 +902,21 @@ export const gameLinesProvider = {
                 );
             }
 
+            // Log memory at end of successful request
+            console.log("[GameLinesProvider] Memory at end of request:");
+            logMemoryUsage();
+
             return formatGameLines(lines);
         } catch (error) {
             console.error(
                 "[GameLinesProvider] Error in provider.get():",
                 error
             );
+
+            // Log memory on error
+            console.log("[GameLinesProvider] Memory after error:");
+            logMemoryUsage();
+
             return "Sorry, there was an error retrieving the game lines.";
         }
     },
@@ -965,3 +999,14 @@ const saveGameHistoryToDb = async () => {
 //         throw error;
 //     }
 // }
+
+// Add at the top of the file, after imports
+const logMemoryUsage = () => {
+    const memoryUsage = process.memoryUsage();
+    console.log("[GameLinesProvider] Memory usage:", {
+        rss: `${Math.round(memoryUsage.rss / 1024 / 1024)} MB`,
+        heapTotal: `${Math.round(memoryUsage.heapTotal / 1024 / 1024)} MB`,
+        heapUsed: `${Math.round(memoryUsage.heapUsed / 1024 / 1024)} MB`,
+        external: `${Math.round(memoryUsage.external / 1024 / 1024)} MB`
+    });
+};

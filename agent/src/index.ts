@@ -12,9 +12,10 @@ import { TelegramClientInterface } from "@elizaos/client-telegram";
 import { TwitterClientInterface } from "@elizaos/client-twitter";
 // import { ReclaimAdapter } from "@elizaos/plugin-reclaim";
 import { PrimusAdapter } from "@elizaos/plugin-primus";
-//import { gameLinesPlugin } from "@elizaos/plugin-game-lines";
+import { gameLinesPlugin } from "@elizaos/plugin-game-lines";
+import { gameLinesProvider } from "@elizaos/game-lines-provider";
 //import { playerPropsPlugin } from "@elizaos/plugin-player-props";
-import { cbbLinesPlugin } from "@elizaos/plugin-cbb-lines";
+//import { cbbLinesPlugin } from "@elizaos/plugin-cbb-lines";
 
 import {
     AgentRuntime,
@@ -717,8 +718,8 @@ export async function createAgent(
             bootstrapPlugin,
             //sportsNewsPlugin,
             //getGamesPlugin,
-            //gameLinesPlugin,
-            cbbLinesPlugin,
+            gameLinesPlugin,
+            //cbbLinesPlugin,
             //getBetsPlugin,
             //webSearchPlugin,
             PerplexitySearchPlugin,
